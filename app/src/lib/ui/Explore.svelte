@@ -36,6 +36,8 @@
 				(!water || h.w)
 		)
 	);
+	// Lists only exist for the built regions; elsewhere "0 trails" would be misleading.
+	const outside = $derived(!query && !!view && !app.regions.some((r) => overlaps(r.bbox, view!)));
 	const shown = $derived(
 		passing
 			.filter((h) => (query ? fold(`${h.n} ${h.r}`).includes(query) : view && overlaps(h.b, view)))
@@ -148,7 +150,7 @@
 		</fieldset>
 	{/if}
 	<div class="head">
-		<h2>{shown.length.toLocaleString('en')} {shown.length === 1 ? 'trail' : 'trails'} {query ? 'by that name' : 'in view'}</h2>
+		<h2>{#if outside}No trail list here yet{:else}{shown.length.toLocaleString('en')} {shown.length === 1 ? 'trail' : 'trails'} {query ? 'by that name' : 'in view'}{/if}</h2>
 		<select bind:value={sort} aria-label="Sort trails"><option value="short">Shortest first</option><option value="long">Longest first</option><option value="climb">Most climb first</option></select>
 	</div>
 	<ul class="list">
@@ -166,6 +168,9 @@
 		<p class="note">
 			{#if active}No trails match these filters here.{:else}{#if app.regions.length}Lists and filters cover {app.regions.map((r) => r.name).join('; ')}. Everywhere else, tap{:else}Tap{/if} a marked trail on the map to open it.{/if}
 		</p>
+		{#if outside}
+			{#each app.regions as r (r.id)}<button type="button" onclick={() => app.map?.fitBounds(r.bbox, { padding: 20 })}>Go to {r.name}</button>{/each}
+		{/if}
 	{/if}
 {/if}
 

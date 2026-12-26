@@ -147,3 +147,10 @@ test('3D and fly-through move along the trail', async ({ page }) => {
 	await page.screenshot({ path: 'test-results/fly.png' });
 	await page.getByRole('button', { name: 'Stop' }).click();
 });
+
+test('outside the built regions the list says so and leads back', async ({ page }) => {
+	await open(page, [-110, 46], 9);
+	await expect(page.getByText('No trail list here yet')).toBeVisible();
+	await page.getByRole('button', { name: /^Go to Tyrol/ }).click();
+	await expect(page.getByText(/[1-9][\d,]* trails in view/)).toBeVisible({ timeout: 20_000 });
+});
