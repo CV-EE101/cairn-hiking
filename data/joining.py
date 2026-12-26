@@ -110,7 +110,8 @@ def _walk(edges, ids):
     return line
 
 
-def _far(edges, ids, start):
+def _paths(edges, ids, start):
+    """Shortest way from one node to all others: distances, and the node and edge each was reached by."""
     at = defaultdict(list)
     for i in ids:
         a, b, _, size, _ = edges[i]
@@ -125,16 +126,50 @@ def _far(edges, ids, start):
             if d + size < best.get(m, 1e18):
                 best[m], came[m] = d + size, (n, i)
                 heapq.heappush(todo, (d + size, m))
+    return best, came
+
+
+def _back(came, end):
+    out = []
+    while end in came:
+        end, i = came[end]
+        out.append(i)
+    return out
+
+
+def _out_and_back(edges, ids, most):
+    """Walk side branches, such as the last climb to a summit, out and back again. None when that
+    would repeat more than `most` metres, as in a whole network of paths."""
+    count = defaultdict(int)
+    for i in ids:
+        count[edges[i][0]] += 1
+        count[edges[i][1]] += 1
+    odd = [n for n, c in count.items() if c % 2]
+    if len(odd) > 24:
+        return None
+    ways = {n: _paths(edges, ids, n) for n in odd}
+    ids, extra = list(ids), 0
+    while len(odd) > 2:
+        d, _, _, a, b = min((ways[a][0][b], str(a), str(b), a, b) for k, a in enumerate(odd) for b in odd[k + 1:])
+        extra += d
+        if extra > most:
+            return None
+        for i in _back(ways[a][1], b):
+            edges.append(edges[i])
+            ids.append(len(edges) - 1)
+        odd = [n for n in odd if n not in (a, b)]
+    return _walk(edges, ids)
+
+
+def _far(edges, ids, start):
+    best, came = _paths(edges, ids, start)
     end = max(best, key=lambda n: (best[n], str(n)))
-    used, n = [], end
-    while n != start:
-        n, i = came[n]
-        used.append(i)
-    return end, used
+    return end, _back(came, end)
 
 
-def join(pieces, shortest=800, spur=250, reach=60):
+def join(pieces, shortest=800, spur=250, reach=60, back=0):
     """Lines of at least `shortest` metres. Side branches become trails of their own, never jumps.
+    With `back`, branches up to that share of the whole are walked out and back instead.
     Returns (line, numbers of the pieces it uses), longest first."""
     edges = _edges(pieces)
     _bridge(edges, reach)
@@ -143,6 +178,11 @@ def join(pieces, shortest=800, spur=250, reach=60):
         ids = todo.pop()
         if sum(edges[i][3] for i in ids) < shortest:
             continue
+        if back and _walk(edges, ids) is None:
+            line = _out_and_back(edges, ids, back * sum(edges[i][3] for i in ids))
+            if line:
+                out.append((line, {edges[i][4] for i in ids} - {None}))
+                continue
         # Short dead ends (viewpoints, old corners) would force the walker to turn back: leave them out.
         while (line := _walk(edges, ids)) is None:
             count = defaultdict(int)

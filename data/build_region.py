@@ -324,9 +324,9 @@ def sections(routes, ways):
     out = {}
     for rid, (tags, members, edited) in routes.items():
         ids = [m for m in dict.fromkeys(members) if m in ways]
-        lines = join([ways[i][1] for i in ids], shortest=300)
+        lines = join([ways[i][1] for i in ids], shortest=300, back=0.35)
         total = sum(length_of(line) for line, _ in lines)
-        if lines and length_of(lines[0][0]) >= 0.7 * total:
+        if lines and length_of(lines[0][0]) >= 0.9 * total:
             lines = lines[:1]
         for k, (line, used) in enumerate(lines):
             # Walk it the way the route lists its paths, so climb and descent are not swapped.

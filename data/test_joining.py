@@ -28,4 +28,11 @@ check(join([way((0, 0), (12, 0)), way((15, 0), (27, 0))]), 2)
 # a short dead end is left out, short trails are not listed
 assert length(join([way((0, 0), (10, 0), (20, 0)), way((10, 0), (10, 1))])[0][0]) < 1530
 check(join([way((0, 0), (5, 0))]), 0)
+# with back, a summit branch is walked out and back, and a wide network still falls apart into trails
+summit = [way((0, 0), (10, 0)), way((10, 0), (20, 0)), way((10, 0), (10, 4))]
+got = join(summit, back=0.35)
+check(got, 1)
+assert ((10, 4)[0] / 1000, 47 + 4 / 1000) in [tuple(p) for p in got[0][0]]
+assert got[0][1] == {0, 1, 2}
+assert len(join([way((0, 0), (20, 0)), way((20, 0), (40, 0)), way((20, 0), (20, 20)), way((20, 0), (20, -20))], back=0.35)) > 1
 print("ok")
