@@ -22,9 +22,16 @@
 		let from = [0, 0];
 		let touch = false;
 		let held = false;
+		let sliding: ReturnType<typeof setTimeout> | undefined;
 		const cancel = () => clearTimeout(timer);
+		// The map drops a slide that starts while it is still handling the lifted finger, so look again until the card is clear.
+		const slide = (tries = 3) => {
+			if (clear() || !tries) return;
+			sliding = setTimeout(() => slide(tries - 1), 400);
+		};
 		const down = (e: PointerEvent) => {
 			cancel();
+			clearTimeout(sliding);
 			if (e.isPrimary) fingers.clear();
 			fingers.add(e.pointerId);
 			touch = e.pointerType !== 'mouse';
@@ -49,7 +56,7 @@
 		const up = (e: PointerEvent) => {
 			fingers.delete(e.pointerId);
 			cancel();
-			if (held && !fingers.size) requestAnimationFrame(clear);
+			if (held && !fingers.size) sliding = setTimeout(() => slide(), 50);
 		};
 		// Letting go after a hold is not a tap on a trail.
 		const click = (e: MouseEvent) => {
@@ -71,13 +78,13 @@
 		addEventListener('pointerup', up, on);
 		addEventListener('pointercancel', up, on);
 		addEventListener('wheel', cancel, { ...on, passive: true });
-		return () => (cancel(), stop.abort());
+		return () => (cancel(), clearTimeout(sliding), stop.abort());
 	});
 
-	/** Slides the map just enough that the card is not under the panel or the buttons. */
+	/** Slides the map just enough that the card is not under the panel or the buttons. True once it is clear. */
 	function clear() {
 		const card = popup?.getElement()?.getBoundingClientRect();
-		if (!card) return;
+		if (!card) return true;
 		const gap = 12;
 		const panel = document.querySelector('main')!.getBoundingClientRect();
 		const phone = innerWidth <= 760;
@@ -86,7 +93,9 @@
 		const bottom = (phone ? panel.top : innerHeight) - gap;
 		const x = card.left < left ? card.left - left : Math.max(0, card.right - right);
 		const y = card.top < gap ? card.top - gap : Math.max(0, card.bottom - bottom);
-		if (x || y) map.panBy([x, y], { duration: 300 });
+		if (Math.abs(x) < 1 && Math.abs(y) < 1) return true;
+		map.panBy([x, y], { duration: 300 });
+		return false;
 	}
 
 	function place(card: HTMLElement) {
