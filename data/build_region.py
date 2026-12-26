@@ -11,6 +11,7 @@ import json
 import math
 import os
 import pickle
+import re
 import subprocess
 import sys
 import time
@@ -37,6 +38,9 @@ KIND = {"path": 0, "footway": 0, "steps": 0, "bridleway": 0, "via_ferrata": 0, "
 SKIP_ROLES = {"alternative", "alternate", "excursion", "approach", "connection", "detour", "link"}
 NET_ZOOM, DETAIL_ZOOM = 11, 9
 WORKERS = min(6, os.cpu_count() or 1)
+PATH_ID = 10 ** 12  # added to a way id when a named path stands in for a route; app/src/lib/regions.ts knows this number
+TRAIL_WAYS = {"path", "footway", "steps", "bridleway", "track", "via_ferrata"}
+ROAD_NAME = re.compile(r"\b(road|rd|street|st|drive|dr|lane|ln|avenue|ave|way|driveway|highway|hwy|fs|fsr|fr|nfsr|cr|county|sidewalk)\b", re.I)
 STEP = 25  # metres between height samples
 
 
@@ -172,6 +176,36 @@ def stitch(members, ways):
     return parts, seen
 
 
+def named_trails(ways, near, covered):
+    """Join touching paths of the same name into trails, for countries where few hikes are mapped as routes."""
+    groups = defaultdict(list)
+    for i in near:
+        hw, _, _, name, closed, *_ = ways[i]
+        if hw in TRAIL_WAYS and name and not closed and not (hw == "track" and ROAD_NAME.search(name)):
+            groups[name.casefold()].append(i)
+    out = {}
+    for ids in groups.values():
+        at, parent = {}, {i: i for i in ids}
+
+        def root(i):
+            while parent[i] != i:
+                parent[i] = i = parent[parent[i]]
+            return i
+        for i in sorted(ids):
+            for ref in ways[i][1]:
+                parent[root(i)] = root(at.setdefault(ref[0], i))
+        joined = defaultdict(list)
+        for i in sorted(ids):
+            joined[root(i)].append(i)
+        for members in joined.values():
+            metres = {m: sum(dist(a[1:], b[1:]) for a, b in zip(ways[m][1], ways[m][1][1:])) for m in members}
+            total = sum(metres.values())
+            # Leave out short connectors and trails that a marked route already lists.
+            if total >= 800 and sum(v for m, v in metres.items() if m in covered) < total / 2:
+                out[PATH_ID + members[0]] = ({"name": ways[members[0]][3]}, members, "")
+    return out
+
+
 def resample(pts, step=STEP):
     a = np.array(pts)
     k = np.cos(np.radians(a[:, 1].mean()))
@@ -301,6 +335,11 @@ def main(region_id):
     tree = shapely.STRtree([Point(p[1], p[2]) for p in poi_list])
     index, details, features = [], defaultdict(dict), open(out / "routes.ndjson", "w", encoding="utf8")
     way_routes = Counter()
+    if region.get("named_paths"):
+        listed = {m for tags, members, _ in routes.values() if tags.get("name") or tags.get("ref") for m in members}
+        extra = named_trails(ways, near, listed)
+        log(f"{len(extra)} trails joined from named paths")
+        routes |= extra
     for rid, (tags, members, edited) in routes.items():
         have = [m for m in members if m in ways]
         if not any(m in near for m in have) or not (tags.get("name") or tags.get("ref")):

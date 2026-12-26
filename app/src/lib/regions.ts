@@ -47,6 +47,9 @@ type Detail = {
 };
 export type Peak = [name: string, ele: number, lon: number, lat: number];
 
+/** Trails joined from named paths carry the first path's id plus this, as set in data/build_region.py. */
+const PATH_ID = 1e12;
+
 let regions: Promise<Region[]> | undefined;
 export const loadRegions = () =>
 	(regions ??= getJson<Region[]>('data/regions.json').then(
@@ -117,7 +120,7 @@ async function openRegional(region: string, id: number): Promise<Trail | null> {
 		notes: d.tags.description,
 		website: d.tags.website,
 		missing: d.missing,
-		source: `https://www.openstreetmap.org/relation/${id}`
+		source: `https://www.openstreetmap.org/${id > PATH_ID ? `way/${id - PATH_ID}` : `relation/${id}`}`
 	};
 }
 
