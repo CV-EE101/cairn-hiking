@@ -81,6 +81,12 @@ export function polygons(r: Region): number[][][][] {
 	return r.outline.type === 'Polygon' ? [r.outline.coordinates] : r.outline.coordinates;
 }
 export const covers = (r: Region, p: Pt) => polygons(r).some((poly) => inside(p, poly[0]));
+/** True when a map view touches the region itself, not just the box around it. */
+export function inView(r: Region, v: BBox): boolean {
+	if (!overlaps(r.bbox, v)) return false;
+	const within = ([x, y]: number[]) => x >= v[0] && x <= v[2] && y >= v[1] && y <= v[3];
+	return polygons(r).some((poly) => poly[0].some(within)) || covers(r, [(v[0] + v[2]) / 2, (v[1] + v[3]) / 2]);
+}
 /** True when a map tile lies entirely inside a full region. */
 export function coversTile(r: Region, z: number, x: number, y: number): boolean {
 	const b: BBox = [tileLon(x, z), tileLat(y + 1, z), tileLon(x + 1, z), tileLat(y, z)];

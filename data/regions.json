@@ -3,6 +3,19 @@
     "id": "tyrol",
     "name": "Tyrol, South Tyrol and Trentino",
     "outline": "regions/tyrol.geojson",
-    "extracts": ["europe/austria/tirol", "europe/italy/trentino_alto_adige"]
+    "extracts": [
+      "europe/austria/tirol",
+      "europe/italy/trentino_alto_adige"
+    ]
+  },
+  {
+    "id": "madrid",
+    "name": "Madrid and the Sierra de Guadarrama",
+    "outline": "regions/madrid.geojson",
+    "extracts": [
+      "europe/spain/comunidad_de_madrid",
+      "europe/spain/castilla_y_leon",
+      "europe/spain/castilla_la_mancha"
+    ]
   }
 ]

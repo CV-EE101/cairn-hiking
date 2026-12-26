@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { GRADES, services } from '../config.ts';
 	import { duration, km, metres, overlaps, walkingMinutes, type BBox } from '../geo.ts';
-	import { loadIndex, type Hit } from '../regions.ts';
+	import { inView, loadIndex, type Hit } from '../regions.ts';
 	import { app } from '../state.svelte.ts';
 	import TrailPage from './TrailPage.svelte';
 
@@ -37,10 +37,10 @@
 		)
 	);
 	// Lists only exist for the built regions; elsewhere "0 trails" would be misleading.
-	const outside = $derived(!query && !!view && !app.regions.some((r) => overlaps(r.bbox, view!)));
+	const outside = $derived(!query && !!view && !app.regions.some((r) => inView(r, view!)));
 	const shown = $derived(
 		passing
-			.filter((h) => (query ? fold(`${h.n} ${h.r}`).includes(query) : view && overlaps(h.b, view)))
+			.filter((h) => (query ? fold(`${h.n} ${h.r}`).includes(query) : view && !outside && overlaps(h.b, view)))
 			.sort((a, b) => (sort === 'long' ? b.l - a.l : sort === 'climb' ? b.up - a.up : a.l - b.l))
 	);
 
