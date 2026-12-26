@@ -35,7 +35,8 @@
 				app.applyLook();
 				onready();
 			});
-			map.on('moveend', () => {
+			map.on('moveend', (e) => {
+				if ('planning' in e) return;
 				const c = map!.getCenter();
 				void saveSetting('view', { center: [c.lng, c.lat], zoom: map!.getZoom(), bearing: map!.getBearing() });
 			});

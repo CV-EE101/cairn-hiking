@@ -51,7 +51,8 @@
 	$effect(() => {
 		const m = app.map;
 		if (!m) return;
-		const read = () => {
+		const read = (e?: object) => {
+			if (e && 'planning' in e) return;
 			const b = m.getBounds();
 			view = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
 			limit = 40;

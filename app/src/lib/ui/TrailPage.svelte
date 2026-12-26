@@ -1,9 +1,12 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { GRADES } from '../config.ts';
 	import type { Trail } from '../db.ts';
-	import { bearing, duration, km, metres, walkingMinutes, type Pt } from '../geo.ts';
+	import { duration, km, metres, walkingMinutes, type Pt } from '../geo.ts';
+	import { plan, play, prepare } from '../flight.ts';
 	import { saveFile, toGpx } from '../gpx.ts';
 	import { recorder } from '../recorder.svelte.ts';
+	import { reel } from '../source.ts';
 	import { app } from '../state.svelte.ts';
 	import { heights, profile, type Profile as P } from '../terrain.ts';
 	import Profile from './Profile.svelte';
@@ -12,7 +15,8 @@
 	let p = $state.raw<P | null>(null);
 	let noProfile = $state(false);
 	let at = $state<number | null>(null);
-	let flying = $state(false);
+	let flight = $state.raw<AbortController | null>(null);
+	let loaded = $state<number | null>(null);
 	let picking = $state(false);
 	let newList = $state('');
 	let renaming = $state(false);
@@ -29,48 +33,28 @@
 			(v) => trail === t && (p = v),
 			() => (noProfile = true)
 		);
-		return () => (flying = false);
+		return () => untrack(() => flight?.abort());
 	});
 
-	function fly() {
-		if (flying) return void (flying = false);
+	async function fly() {
+		if (flight) return flight.abort();
 		if (!p || !app.map) return;
-		const { pts, d, total } = p;
 		const map = app.map;
-		if (!app.look.three) app.setLook({ three: true });
-		flying = true;
-		const seconds = Math.min(90, Math.max(20, total / 250));
-		const index = (dist: number) => {
-			let i = 0;
-			let j = d.length - 1;
-			while (i < j) {
-				const m = (i + j) >> 1;
-				if (d[m] < dist) i = m + 1;
-				else j = m;
-			}
-			return i;
-		};
-		let brg = bearing(pts[0], pts[index(Math.min(600, total))]);
-		let done = 0;
-		let last = 0;
-		map.flyTo({ center: [pts[0][0], pts[0][1]], zoom: 14, pitch: 65, bearing: brg, duration: 2500 });
-		const frame = (now: number) => {
-			if (!flying) return;
-			const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
-			last = now;
-			done += (total * dt) / seconds;
-			const i = index(Math.min(done, total));
-			at = i;
-			const ahead = index(Math.min(total, done + 600));
-			if (ahead > i) {
-				const turn = ((bearing(pts[i], pts[ahead]) - brg + 540) % 360) - 180;
-				brg += turn * Math.min(1, dt * 0.7);
-			}
-			map.jumpTo({ center: [pts[i][0], pts[i][1]], zoom: 14, pitch: 65, bearing: brg });
-			if (done >= total) flying = false;
-			else requestAnimationFrame(frame);
-		};
-		setTimeout(() => requestAnimationFrame(frame), 2600);
+		const run = p;
+		const mine = (flight = new AbortController());
+		try {
+			if (!app.look.three) app.setLook({ three: true });
+			map.stop();
+			const f = plan(run);
+			loaded = 0;
+			await prepare(map, f, run, mine.signal, (v) => (loaded = v));
+			loaded = null;
+			if (!mine.signal.aborted) await play(map, f, run, mine.signal, (i) => (at = i));
+		} finally {
+			reel.clear();
+			loaded = null;
+			if (flight === mine) flight = null;
+		}
 	}
 
 	async function exportGpx() {
@@ -130,7 +114,7 @@
 	<div class="actions">
 		<button class="main" onclick={() => (picking = !picking)} aria-expanded={picking}>{kept ? '♥ Saved' : '♡ Save'}</button>
 		<button onclick={follow}>Follow</button>
-		<button onclick={fly} disabled={!p}>{flying ? 'Stop' : 'Fly through'}</button>
+		<button onclick={fly} disabled={!p}>{loaded !== null ? `Loading ${Math.round(loaded * 100)}% · Cancel` : flight ? 'Stop' : 'Fly through'}</button>
 		<button onclick={exportGpx}>Export GPX</button>
 		<button onclick={() => app.fit(t.parts.flat())}>Show all</button>
 		{#if t.kind !== 'route'}

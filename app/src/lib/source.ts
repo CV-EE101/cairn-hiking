@@ -72,7 +72,22 @@ export async function download(name: string, signal?: AbortSignal): Promise<Arra
 /** Small files that should come from the network when possible, so saved copies do not go stale. */
 const FRESH = new Set(['base/planet.json', 'data/regions.json']);
 
+/** Map files held in memory for one walk-through, and dropped when it ends. */
+const held = new Map<string, ArrayBuffer | null>();
+export const reel = {
+	async load(name: string, signal: AbortSignal) {
+		const b = await get(name, signal);
+		if (!signal.aborted) held.set(name, b);
+	},
+	clear: () => held.clear(),
+	get size() {
+		return held.size;
+	}
+};
+
 export async function get(name: string, signal?: AbortSignal): Promise<ArrayBuffer | null> {
+	const h = held.get(name);
+	if (h !== undefined) return h && h.slice(0); // the map takes ownership of what it is given
 	if (FRESH.has(name) && navigator.onLine && !network.blocked) {
 		try {
 			const b = await download(name, signal);

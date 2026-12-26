@@ -142,8 +142,12 @@ test('3D and fly-through move along the trail', async ({ page }) => {
 	await page.locator('section .list button').nth(12).click();
 	await expect(page.locator('figure svg polyline')).toBeVisible({ timeout: 15_000 });
 	await page.getByRole('button', { name: 'Fly through' }).click();
-	await page.waitForTimeout(9000);
-	await expect(page.locator('figcaption')).toContainText('%');
+	const loading = page.getByRole('button', { name: /^Loading \d+%/ });
+	await loading.click(); // cancel, then start again
+	await page.getByRole('button', { name: 'Fly through' }).click();
+	await expect(loading).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible({ timeout: 40_000 });
+	await expect(page.locator('figcaption')).toContainText('%', { timeout: 15_000 });
 	await page.screenshot({ path: 'test-results/fly.png' });
 	await page.getByRole('button', { name: 'Stop' }).click();
 });

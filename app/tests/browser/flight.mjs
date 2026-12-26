@@ -1,0 +1,20 @@
+// How much of a walk-through is spent waiting for map files: node tests/browser/flight.mjs <url> [ms delay per request]
+import { chromium } from '@playwright/test';
+const [url = 'http://localhost:4173/#region:tyrol:283709', delay = '150'] = process.argv.slice(2);
+const b = await chromium.launch({ channel: process.env.BROWSER_CHANNEL });
+const p = await b.newPage({ viewport: { width: 1280, height: 800 } });
+p.on('pageerror', (e) => console.log('pageerror', e.message));
+let sent = 0; const late = {}; let playing = 0;
+await p.route(/mapterhorn|openfreemap|waymarkedtrails|trails\.pmtiles/, async (r) => { sent++; if (playing) { const k = r.request().url().replace(/^https?:..([^/]+).*?\/(\d+)\/\d+\/\d+.*$/, '$1 z$2') + (Date.now() - playing > 4000 ? ' flying' : ' arriving'); late[k] = (late[k] ?? 0) + 1; } await new Promise((f) => setTimeout(f, +delay)); await r.continue().catch(() => {}); });
+await p.goto(url);
+const go = p.getByRole('button', { name: 'Fly through' });
+await go.waitFor(); await p.waitForTimeout(4000);
+const t = Date.now();
+await go.click();
+await p.getByRole('button', { name: 'Stop' }).waitFor({ timeout: 60000 });
+const loading = Date.now() - t; const before = sent; playing = Date.now();
+await p.waitForTimeout(3000);
+const r = await p.evaluate(() => new Promise((ok) => { let n = 0, slow = 0, last = performance.now(); const t0 = last; const f = (now) => { n++; if (now - last > 50) slow++; last = now; now - t0 > 15000 ? ok({ fps: Math.round(n / 15), slowFrames: slow }) : requestAnimationFrame(f); }; requestAnimationFrame(f); }));
+console.log(late, JSON.stringify({ loadingMs: loading, requestsWhilePlaying: sent - before, ...r, at: await p.locator('figcaption').innerText() }));
+if (process.argv[4]) await p.screenshot({ path: process.argv[4] });
+await b.close();
