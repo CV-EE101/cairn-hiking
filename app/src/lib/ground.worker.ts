@@ -1,9 +1,9 @@
-/** Works out contour lines and slope colours away from the thread that draws the map, so moving it stays smooth. */
+/** Unpacks height pictures and works out contour lines and slope colours, away from the thread that draws the map. */
 import mlcontour from 'maplibre-contour';
 import { SLOPES, TERRAIN_MAX } from './config.ts';
 import { tileLat } from './geo.ts';
 
-export type Job = { id: number; kind: 'contours' | 'slope'; z: number; x: number; y: number };
+export type Job = { id: number; kind: 'contours' | 'slope' | 'terrain'; z: number; x: number; y: number };
 export type ToWorker = Job | { stop: number } | { got: number; data?: Blob };
 export type FromWorker = { id: number; data?: ArrayBuffer | ImageBitmap; error?: string } | { want: number; tile: string } | { drop: number };
 
@@ -18,6 +18,7 @@ const dem = new mlcontour.LocalDemManager({
 	encoding: 'terrarium',
 	maxzoom: TERRAIN_MAX,
 	timeoutMs: 30_000,
+	decodeImage: metres,
 	getTile: (tile, stop) =>
 		new Promise((ok, no) => {
 			const want = ++wants;
@@ -26,6 +27,56 @@ const dem = new mlcontour.LocalDemManager({
 			send({ want, tile });
 		})
 });
+
+/**
+ * Firefox answers createImageBitmap on the page's own thread, even when a worker asks, and the map stands still
+ * meanwhile. ImageDecoder does the work here.
+ */
+async function unpack<T>(file: Blob, use: (frame: VideoFrame) => Promise<T>): Promise<T | undefined> {
+	if (typeof ImageDecoder !== 'function') return;
+	const start = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+	const type = start[0] === 0x89 ? 'image/png' : 'image/webp';
+	if (!(await ImageDecoder.isTypeSupported(type))) return;
+	const decoder = new ImageDecoder({ data: await file.arrayBuffer(), type, colorSpaceConversion: 'none' });
+	try {
+		const { image } = await decoder.decode();
+		try {
+			return await use(image);
+		} finally {
+			image.close();
+		}
+	} finally {
+		decoder.close();
+	}
+}
+
+/** A height picture as the map wants it. */
+async function terrain({ z, x, y }: Job, stop: AbortController): Promise<ImageBitmap> {
+	const file = (await dem.fetchTile(z, x, y, stop)).data;
+	return (await unpack(file, (f) => createImageBitmap(f))) ?? createImageBitmap(file, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+}
+
+/** The heights in a picture. */
+async function metres(file: Blob): Promise<{ width: number; height: number; data: Float32Array }> {
+	const read = (px: Uint8Array | Uint8ClampedArray, width: number, height: number, red: number) => {
+		const data = new Float32Array(width * height);
+		for (let i = 0, k = 0; i < data.length; i++, k += 4) data[i] = px[k + red] * 256 + px[k + 1] + px[k + 2 - red] / 256 - 32768;
+		return { width, height, data };
+	};
+	const fast = await unpack(file, async (f) => {
+		const order = /^(RGB|BGR)[AX]$/.exec(f.format ?? '')?.[1];
+		if (!order) return;
+		const { codedWidth: width, codedHeight: height } = f;
+		const px = new Uint8Array(width * height * 4);
+		await f.copyTo(px, { rect: { x: 0, y: 0, width, height }, layout: [{ offset: 0, stride: width * 4 }] });
+		return read(px, width, height, order === 'RGB' ? 0 : 2);
+	});
+	if (fast) return fast;
+	const img = await createImageBitmap(file, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+	const g = new OffscreenCanvas(img.width, img.height).getContext('2d', { willReadFrequently: true })!;
+	g.drawImage(img, 0, 0);
+	return read(g.getImageData(0, 0, img.width, img.height).data, img.width, img.height, 0);
+}
 
 /** Metres between thin and thick lines, by zoom. */
 const STEPS: [number, number[]][] = [
@@ -77,7 +128,7 @@ self.onmessage = async ({ data: m }: MessageEvent<ToWorker>) => {
 	const stop = new AbortController();
 	jobs.set(m.id, stop);
 	try {
-		const data = await (m.kind === 'slope' ? slope(m, stop) : contours(m, stop));
+		const data = await { slope, contours, terrain }[m.kind](m, stop);
 		if (jobs.has(m.id)) send({ id: m.id, data }, [data]);
 	} catch (e) {
 		if (jobs.has(m.id)) send({ id: m.id, error: (e as Error).message });

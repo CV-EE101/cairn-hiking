@@ -152,6 +152,36 @@ test('3D and fly-through move along the trail', async ({ page }) => {
 	await page.getByRole('button', { name: 'Stop' }).click();
 });
 
+test('drawing programs are ready before the first picture, and before the ground rises', async ({ page }) => {
+	// Without this the map still works, but builds each program when it first needs it, and stands still meanwhile.
+	const said: string[] = [];
+	page.on('console', (m) => m.type() === 'warning' && said.push(m.text()));
+	await page.addInitScript(() => {
+		const seen = ((window as any).seen = { built: 0, drawn: 0, late: 0 });
+		const G = WebGL2RenderingContext.prototype;
+		const { linkProgram, drawElements } = G;
+		G.linkProgram = function (p) {
+			seen.built++;
+			if (seen.drawn) seen.late++;
+			linkProgram.call(this, p);
+		};
+		G.drawElements = function (...a) {
+			seen.drawn++;
+			drawElements.apply(this, a);
+		};
+	});
+	const seen = () => page.evaluate(() => ({ ...(window as any).seen }) as { built: number; drawn: number; late: number });
+	await open(page, [11.38, 47.29], 12);
+	await expect.poll(async () => (await seen()).drawn, { timeout: 20_000 }).toBeGreaterThan(500);
+	const flat = await seen();
+	expect(flat.built).toBeGreaterThan(10);
+	expect(flat.late).toBeLessThan(3);
+	// All of the 3D programs start together when 3D is switched on, before any of them draws.
+	await page.getByRole('button', { name: '3D' }).click();
+	await expect.poll(async () => (await seen()).built).toBeGreaterThan(flat.built + 14);
+	expect(said.filter((t) => t.includes('Drawing programs'))).toEqual([]);
+});
+
 test('from far out the map asks to come closer, and a picked region brings its trails', async ({ page }) => {
 	const worldwide: string[] = [];
 	page.on('request', (r) => r.url().includes('tile.waymarkedtrails.org') && worldwide.push(r.url()));

@@ -36,7 +36,7 @@
 	const lost = $derived(far && !query);
 	const here = $derived(app.regions.filter((r) => (some ? reaches(app.picks, r) : !far && !!app.sight && inView(r, app.sight.box))));
 	// Lists only exist for the built regions; elsewhere "0 trails" would be misleading.
-	const outside = $derived(!query && !far && !here.length);
+	const outside = $derived(app.known && !query && !far && !here.length);
 	// Only the lists that are needed are loaded. A search by name looks through all of them.
 	const need = $derived((query ? app.regions : here).map((r) => r.id).join(' '));
 	const passing = $derived(
@@ -59,7 +59,7 @@
 				: passing.filter((h) => overlaps(h.b, app.sight!.box) && (!some || holds(app.picks, h)))
 		).sort((a, b) => (sort === 'long' ? b.l - a.l : sort === 'climb' ? b.up - a.up : a.l - b.l))
 	);
-	const loading = $derived(need !== '' && loaded !== need);
+	const loading = $derived(!app.known || (need !== '' && loaded !== need));
 
 	$effect(() => {
 		const ids = need;

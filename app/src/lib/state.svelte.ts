@@ -3,8 +3,9 @@ import { db, saveSetting, setting, type Area, type List, type Trail } from './db
 import { GROUND_ZOOM, LOOK_ZOOM, TRAILS_MIN } from './config.ts';
 import { bounds, DEFAULT_PACE, overlaps, type BBox, type Pace, type Pt } from './geo.ts';
 import { any, edges, includes, nearby, NOWHERE, reaches, type Picks } from './picks.ts';
+import { prepare } from './programs.ts';
 import { loadRegions, openTrail, signedNear, type Region } from './regions.ts';
-import { DEFAULT_LOOK, DRAWN, TRAIL_LAYERS, type Look } from './style.ts';
+import { DEFAULT_LOOK, DRAWN, GROUND, TRAIL_LAYERS, trailStyle, type Look } from './style.ts';
 
 export type Tab = 'explore' | 'plan' | 'record' | 'saved' | 'offline' | 'about';
 export type Choice = { key: string; name: string; ref?: string };
@@ -17,6 +18,8 @@ const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 class AppState {
 	map = $state.raw<MapLibre | null>(null);
 	regions = $state.raw<Region[]>([]);
+	/** The list of regions has come, or cannot be had. */
+	known = $state(false);
 	/** The areas to show trails in. Empty means wherever the map is looking. */
 	picks = $state.raw<Picks>(NOWHERE);
 	sight = $state.raw<Sight | null>(null);
@@ -44,18 +47,28 @@ class AppState {
 		this.online = navigator.onLine;
 		addEventListener('online', () => (this.online = true));
 		addEventListener('offline', () => (this.online = false));
-		const [look, pace, picks, regions] = await Promise.all([setting('look', {}), setting('pace', { ...DEFAULT_PACE }), setting('picks', NOWHERE), loadRegions(), this.refresh()]);
+		const regions = loadRegions();
+		const [look, pace, picks] = await Promise.all([setting('look', {}), setting('pace', { ...DEFAULT_PACE }), setting('picks', NOWHERE), this.refresh()]);
 		this.look = { ...DEFAULT_LOOK, ...look };
 		this.pace = pace;
-		// An area that is no longer published would hide every trail without a way to see why.
-		this.picks = regions.length ? { ...picks, regions: picks.regions.filter((id) => regions.some((r) => r.id === id)) } : picks;
-		this.regions = regions;
+		this.picks = picks;
+		// The map does not wait for the regions. It gets their trails when the list is here.
+		void regions.then((r) => this.meet(r));
 		if (!this.lists.length) {
 			const store = await db;
 			for (const [i, name] of ['Favorites', 'Want to hike', 'Done'].entries())
 				await store.put('lists', { id: name.toLowerCase().replaceAll(' ', '-'), name, items: [], created: i, builtin: true });
 			await this.refresh();
 		}
+	}
+
+	private meet(regions: Region[]) {
+		// An area that is no longer published would hide every trail without a way to see why.
+		if (regions.length) this.picks = { ...this.picks, regions: this.picks.regions.filter((id) => regions.some((r) => r.id === id)) };
+		this.regions = regions;
+		this.known = true;
+		this.sift();
+		this.arrange();
 	}
 
 	async refresh() {
@@ -154,10 +167,9 @@ class AppState {
 	setLook(v: Partial<Look>) {
 		const lean = v.three !== undefined && v.three !== this.look.three;
 		Object.assign(this.look, v);
-		this.arrange();
-		this.ground();
-		if (lean) this.map?.easeTo({ pitch: this.look.three ? TILT : 0, duration: 900 });
 		void saveSetting('look', this.look);
+		this.arrange();
+		if (lean) void this.ground().then(() => this.map?.easeTo({ pitch: this.look.three ? TILT : 0, duration: 900 }));
 	}
 
 	/** Choose where trails show. An empty choice means wherever the map is looking. */
@@ -193,36 +205,52 @@ class AppState {
 		this.reveal('slope', slope);
 		this.reveal('contours', contours);
 		this.reveal('contour-labels', contours);
-		this.reveal('signed', signed && (!some || this.picks.towns.length > 0));
+		this.reveal('signed', this.known && signed && (!some || this.picks.towns.length > 0));
 		from('signed', some ? TRAILS_MIN + 1 : LOOK_ZOOM);
 		const b = m.getBounds();
 		const view: BBox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
 		for (const r of this.regions) {
 			const on = overlaps(r.bbox, view) && (!some || reaches(this.picks, r));
+			if (!m.getSource(`trails-${r.id}`)) {
+				if (!on) continue;
+				this.plant(r);
+			}
 			for (const kind in TRAIL_LAYERS) this.reveal(`${kind}-${r.id}`, on);
 			from(`routes-${r.id}`, some ? TRAILS_MIN : LOOK_ZOOM);
 		}
+	}
+	/** Adds a region's trails to the map, the first time they come into view. */
+	private plant(r: Region) {
+		const m = this.map!;
+		const { id, source, lines, marks } = trailStyle(r);
+		m.addSource(id, source);
+		for (const l of lines) m.addLayer(l, 'picked');
+		for (const l of marks) m.addLayer(l, 'draft-points');
+		this.strain(r);
 	}
 	/** Keeps only the trails that the picked areas and the list's filters leave over. */
 	sift() {
 		const m = this.map;
 		if (!m) return;
 		this.draw('picked', edges(this.picks, this.regions));
-		for (const r of this.regions) {
-			const near = nearby(this.picks, r);
-			const ids = this.left?.get(r.id);
-			const listed = ids && (ids.length ? ['match', ['get', 'id'], ids, true, false] : false);
-			for (const [kind, own] of Object.entries(TRAIL_LAYERS)) {
-				const rules = [own, near, kind.startsWith('route') ? listed : null].filter((v) => v !== null && v !== undefined);
-				m.setFilter(`${kind}-${r.id}`, (rules.length > 1 ? ['all', ...rules] : (rules[0] ?? null)) as never, { validate: false });
-			}
+		for (const r of this.regions) if (m.getSource(`trails-${r.id}`)) this.strain(r);
+	}
+	private strain(r: Region) {
+		const near = nearby(this.picks, r);
+		const ids = this.left?.get(r.id);
+		const listed = ids && (ids.length ? ['match', ['get', 'id'], ids, true, false] : false);
+		for (const [kind, own] of Object.entries(TRAIL_LAYERS)) {
+			const rules = [own, near, kind.startsWith('route') ? listed : null].filter((v) => v !== null && v !== undefined);
+			this.map!.setFilter(`${kind}-${r.id}`, (rules.length > 1 ? ['all', ...rules] : (rules[0] ?? null)) as never, { validate: false });
 		}
 	}
 	/** Raises the 3D ground where hills are big enough to see. Further out it would cost time and show nothing. */
-	ground(zoom = this.map?.getZoom() ?? 0) {
+	async ground(zoom?: number) {
 		const m = this.map;
-		const on = this.look.three && zoom >= GROUND_ZOOM;
-		if (m && on !== !!m.getTerrain()) m.setTerrain(on ? { source: 'dem', exaggeration: 1 } : null);
+		const on = () => this.look.three && (zoom ?? m!.getZoom()) >= GROUND_ZOOM;
+		if (!m || on() === !!m.getTerrain()) return;
+		await prepare(m, on());
+		if (on() !== !!m.getTerrain()) m.setTerrain(on() ? GROUND : null);
 	}
 	/** The map has stopped moving. */
 	rest() {
@@ -232,7 +260,7 @@ class AppState {
 		const c = m.getCenter();
 		this.sight = { box: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], zoom: m.getZoom() };
 		this.arrange();
-		this.ground();
+		void this.ground();
 		void saveSetting('view', { center: [c.lng, c.lat], zoom: m.getZoom(), bearing: m.getBearing() });
 	}
 

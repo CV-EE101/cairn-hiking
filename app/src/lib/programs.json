@@ -1,0 +1,20 @@
+[
+	{"name":"terrainDepth"},
+	{"name":"background"},
+	{"name":"sky"},
+	{"name":"terrain"},
+	{"name":"fog"},
+	{"name":"clippingMask"},
+	{"name":"fill","key":"/u_fill-color/u_fill-opacity/u_fill-outline-color/u_fill-pattern","has":"u_color u_opacity u_outline_color u_pattern_to u_pattern_from u_pixel_ratio_to u_pixel_ratio_from"},
+	{"name":"fillOutline","key":"/u_fill-color/u_fill-opacity/u_fill-outline-color/u_fill-pattern","has":"u_color u_opacity u_outline_color u_pattern_to u_pattern_from u_pixel_ratio_to u_pixel_ratio_from"},
+	{"name":"line","key":"/u_line-blur/u_line-color/u_line-dasharray/u_line-floorwidth/u_line-gap-width/u_line-offset/u_line-opacity/u_line-pattern/u_line-width","has":"u_color u_width u_floorwidth u_opacity u_gapwidth u_offset u_blur u_dasharray_to u_dasharray_from u_pattern_to u_pattern_from u_pixel_ratio_to u_pixel_ratio_from"},
+	{"name":"line","key":"/a_line-floorwidth/a_line-width/u_line-blur/u_line-color/u_line-dasharray/u_line-gap-width/u_line-offset/u_line-opacity/u_line-pattern","has":"u_color u_opacity u_gapwidth u_offset u_blur u_dasharray_to u_dasharray_from u_pattern_to u_pattern_from u_pixel_ratio_to u_pixel_ratio_from"},
+	{"name":"lineSDF","key":"/u_line-blur/u_line-color/u_line-dasharray/u_line-floorwidth/u_line-gap-width/u_line-offset/u_line-opacity/u_line-pattern/u_line-width","has":"u_color u_dasharray_to u_dasharray_from u_floorwidth u_opacity u_width u_gapwidth u_offset u_blur u_pattern_to u_pattern_from u_pixel_ratio_to u_pixel_ratio_from"},
+	{"name":"lineSDF","key":"/a_line-color/u_line-blur/u_line-dasharray/u_line-floorwidth/u_line-gap-width/u_line-offset/u_line-opacity/u_line-pattern/u_line-width","has":"u_width u_dasharray_to u_dasharray_from u_floorwidth u_opacity u_gapwidth u_offset u_blur u_pattern_to u_pattern_from u_pixel_ratio_to u_pixel_ratio_from"},
+	{"name":"symbolSDF","key":"/u_text-color/u_text-halo-blur/u_text-halo-color/u_text-halo-width/u_text-opacity","has":"u_fill_color u_halo_color u_halo_width u_opacity u_halo_blur"},
+	{"name":"symbolIcon","key":"/u_icon-color/u_icon-halo-blur/u_icon-halo-color/u_icon-halo-width/u_icon-opacity","has":"u_opacity u_fill_color u_halo_color u_halo_width u_halo_blur"},
+	{"name":"hillshadePrepare"},
+	{"name":"hillshade","defines":["#define NUM_ILLUMINATION_SOURCES 1"]},
+	{"name":"circle","key":"/a_circle-color/u_circle-blur/u_circle-opacity/u_circle-radius/u_circle-stroke-color/u_circle-stroke-opacity/u_circle-stroke-width","has":"u_radius u_stroke_color u_stroke_width u_blur u_opacity u_stroke_opacity"},
+	{"name":"raster"}
+]

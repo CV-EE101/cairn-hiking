@@ -11,6 +11,7 @@ import { get, warm } from './source.ts';
 /** Start the map's own worker and ask for the first files before anything else is ready. */
 export function prepareMap() {
 	maplibregl.setWorkerUrl(workerUrl);
+	maplibregl.setWorkerCount(Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 4) >> 1)));
 	maplibregl.prewarm();
 	warm();
 }
@@ -30,7 +31,7 @@ const heights = new mlcontour.LocalDemManager({
 });
 const heightFile = async (z: number, x: number, y: number, stop: AbortController) => (await heights.fetchTile(z, x, y, stop)).data;
 
-/** Contour lines and slope colours, worked out in a worker that asks back here for the height files. */
+/** Unpacked height pictures, contour lines and slope colours, made in a worker that asks back here for the height files. */
 function startGround() {
 	const worker = new Worker(new URL('./ground.worker.ts', import.meta.url), { type: 'module' });
 	const tell = (m: ToWorker) => worker.postMessage(m);
@@ -100,16 +101,17 @@ async function cut(bytes: ArrayBuffer, towns: Town[], regions: Region[], z: numb
 }
 
 /** Which picture tiles of worldwide signed routes are wanted. Built regions draw their own trails. */
-export function signedTiles(regions: Region[], picks: () => Picks) {
+export function signedTiles(regions: () => Region[], picks: () => Picks) {
 	let known = new Map<string, boolean>();
 	let towns: Town[] | undefined;
+	let built: Region[] | undefined;
 	return ({ canonical: { z, x, y } }: { canonical: { z: number; x: number; y: number } }) => {
 		const p = picks();
-		if (p.towns !== towns) [towns, known] = [p.towns, new Map()];
+		if (p.towns !== towns || regions() !== built) [towns, built, known] = [p.towns, regions(), new Map()];
 		const key = `${z}/${x}/${y}`;
 		let on = known.get(key);
 		if (on === undefined) {
-			on = (!p.towns.length || share(p.towns, z, x, y) !== 'none') && !regions.some((r) => coversTile(r, z, x, y));
+			on = (!p.towns.length || share(p.towns, z, x, y) !== 'none') && !built!.some((r) => coversTile(r, z, x, y));
 			known.set(key, on);
 		}
 		return on;
@@ -117,19 +119,21 @@ export function signedTiles(regions: Region[], picks: () => Picks) {
 }
 
 let ready = false;
-export function setupProtocols(regions: Region[], picks: () => Picks) {
+export function setupProtocols(regions: () => Region[], picks: () => Picks) {
 	if (ready) return;
 	ready = true;
-	const ground = startGround();
+	// Two workers, so that the ground itself never waits for the lines drawn on it.
+	const pictures = startGround();
+	const lines = startGround();
 	maplibregl.addProtocol('ground', async (req, stop) => {
 		const [kind, z, x, y] = req.url.slice('ground://'.length).split('/');
-		return { data: await ground(kind as Job['kind'], +z, +x, +y, stop) };
+		return { data: await lines(kind as Job['kind'], +z, +x, +y, stop) };
 	});
 	maplibregl.addProtocol('cairn', async (req, stop) => {
 		const name = decodeURI(req.url.slice('cairn://'.length));
 		const [kind, ...rest] = name.split('/');
 		const [z, x, y] = rest.map(Number);
-		if (kind === 'terrain') return { data: await (await heightFile(z, x, y, stop)).arrayBuffer() };
+		if (kind === 'terrain') return { data: await pictures('terrain', z, x, y, stop) };
 		const data = await get(kind === 'base' ? encodeURI(name) : name, stop.signal);
 		if (req.type === 'json') return { data: data ? JSON.parse(new TextDecoder().decode(data)) : {} };
 		if (!data) {
@@ -139,7 +143,7 @@ export function setupProtocols(regions: Region[], picks: () => Picks) {
 		if (kind !== 'signed') return { data };
 		const { towns } = picks();
 		const edge = towns.length > 0 && share(towns, z, x, y) === 'part';
-		const near = regions.filter((r) => overlaps(r.bbox, [tileLon(x, z), tileLat(y + 1, z), tileLon(x + 1, z), tileLat(y, z)]));
+		const near = regions().filter((r) => overlaps(r.bbox, [tileLon(x, z), tileLat(y + 1, z), tileLon(x + 1, z), tileLat(y, z)]));
 		return { data: edge || near.length ? await cut(data, edge ? towns : [], near, z, x, y) : data };
 	});
 }

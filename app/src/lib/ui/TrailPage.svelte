@@ -46,7 +46,7 @@
 			if (!app.look.three) app.setLook({ three: true });
 			map.stop();
 			const f = plan(run);
-			app.ground(f.zoom);
+			await app.ground(f.zoom);
 			loaded = 0;
 			await prepare(map, f, run, mine.signal, (v) => (loaded = v));
 			loaded = null;

@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { km, metres, type Pt } from '../geo.ts';
 	import { BANDS, loadPanorama, type Panorama, type Seen } from '../panorama.ts';
-	import { loadPeaks, type Peak } from '../regions.ts';
+	import { loadPeaks, loadRegions, type Peak } from '../regions.ts';
 	import { app } from '../state.svelte.ts';
 
 	let { at }: { at: Pt } = $props();
@@ -24,7 +24,7 @@
 	onMount(() => {
 		(async () => {
 			const peaks: Peak[] = [];
-			for (const r of app.regions) {
+			for (const r of await loadRegions()) {
 				const [x0, y0, x1, y1] = r.bbox;
 				if (at[0] > x0 - 2.5 && at[0] < x1 + 2.5 && at[1] > y0 - 1.8 && at[1] < y1 + 1.8) peaks.push(...((await loadPeaks(r.id).catch(() => null)) ?? []));
 			}

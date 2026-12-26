@@ -2,11 +2,13 @@
 	import * as maplibregl from 'maplibre-gl';
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import { onMount } from 'svelte';
+	import { GROUND_ZOOM } from '../config.ts';
 	import { setting } from '../db.ts';
 	import type { Pt } from '../geo.ts';
+	import { holdUntilReady, prepare } from '../programs.ts';
 	import { setupProtocols, signedTiles } from '../protocol.ts';
 	import { app, TILT, type Choice } from '../state.svelte.ts';
-	import { buildStyle } from '../style.ts';
+	import { buildStyle, GROUND } from '../style.ts';
 
 	let box: HTMLDivElement;
 	let failed = $state('');
@@ -16,14 +18,17 @@
 	onMount(() => {
 		let map: maplibregl.Map | undefined;
 		(async () => {
-			setupProtocols(app.regions, () => app.picks);
-			const [view, style] = await Promise.all([setting('view', { center: [11.39, 47.27] as [number, number], zoom: 10, bearing: 0 }), buildStyle(app.regions)]);
+			setupProtocols(() => app.regions, () => app.picks);
+			const [view, style] = await Promise.all([setting('view', { center: [11.39, 47.27] as [number, number], zoom: 10, bearing: 0 }), buildStyle()]);
+			const raised = app.look.three && view.zoom >= GROUND_ZOOM;
 			map = new maplibregl.Map({
 				container: box,
-				style,
+				style: raised ? { ...style, terrain: GROUND } : style,
 				...view,
 				pitch: app.look.three ? TILT : 0,
 				maxPitch: 80,
+				// Checking the whole style takes a tenth of a second. A unit test does that.
+				validateStyle: false,
 				// Three pixels per point is more than anyone can see, and takes twice as long to draw as two.
 				...(devicePixelRatio > 2 && { pixelRatio: 2 }),
 				attributionControl: false
@@ -33,12 +38,15 @@
 			map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
 			// Ready as soon as layers exist; tiles keep arriving while the panel is already usable.
 			map.once('style.load', () => {
-				(map!.getSource('signed') as maplibregl.RasterTileSource).hasTile = signedTiles(app.regions, () => app.picks);
+				holdUntilReady(map!, raised);
+				(map!.getSource('signed') as maplibregl.RasterTileSource).hasTile = signedTiles(() => app.regions, () => app.picks);
 				app.map = map!;
 				app.sift();
 				app.rest();
 				onready();
 			});
+			// The ground can rise or flatten at any time, by the 3D button or the zoom. With the programs for both ready the map doesn't stop for it.
+			map.once('idle', () => void prepare(map!, !raised));
 			// Regions switch on as they come into view. The list, the 3D ground and the saved position wait until the map stops.
 			let checked = 0;
 			map.on('move', (e) => {
@@ -52,7 +60,9 @@
 				clearTimeout(stopped);
 				stopped = setTimeout(() => app.rest(), 100);
 			});
-			const layers = app.regions.map((r) => `routes-${r.id}`);
+			/** Our own trails under a point or a box. */
+			const trails = (at: maplibregl.PointLike | [maplibregl.PointLike, maplibregl.PointLike]) =>
+				map!.queryRenderedFeatures(at, { layers: app.regions.map((r) => `routes-${r.id}`).filter((id) => map!.getLayer(id)) });
 			map.on('click', (e) => {
 				const p: Pt = [e.lngLat.lng, e.lngLat.lat];
 				const d = 7;
@@ -61,7 +71,7 @@
 					[e.point.x - d, e.point.y - d],
 					[e.point.x + d, e.point.y + d]
 				];
-				for (const f of map!.queryRenderedFeatures(area, { layers })) {
+				for (const f of trails(area)) {
 					const key = `region:${f.layer.id.slice(7)}:${f.properties.id}`;
 					found.set(key, { key, name: f.properties.name, ref: f.properties.ref });
 				}
@@ -77,8 +87,7 @@
 				requestAnimationFrame(() => {
 					looking = false;
 					if (map!.isMoving()) return;
-					const over = !app.onTap && layers.length && map!.queryRenderedFeatures(e.point, { layers }).length;
-					map!.getCanvas().style.cursor = app.onTap ? 'crosshair' : over ? 'pointer' : '';
+					map!.getCanvas().style.cursor = app.onTap ? 'crosshair' : trails(e.point).length ? 'pointer' : '';
 				});
 			});
 		})().catch((e) => (failed = (e as Error).message));

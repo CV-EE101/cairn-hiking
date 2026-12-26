@@ -1,4 +1,4 @@
-import type { ExpressionSpecification, LayerSpecification, StyleSpecification } from 'maplibre-gl';
+import type { ExpressionSpecification, LayerSpecification, StyleSpecification, VectorSourceSpecification } from 'maplibre-gl';
 import { BASE_MAX, GRADES, LOOK_ZOOM, RELIEF_ZOOM, TERRAIN_MAX, TRAILS_MAX, TRAILS_MIN } from './config.ts';
 import type { Region } from './regions.ts';
 import { baseStyle } from './source.ts';
@@ -47,6 +47,18 @@ export const DRAWN = {
 	dot: ['dot']
 };
 
+/** The 3D ground. */
+export const GROUND = { source: 'dem', exaggeration: 1 };
+
+/** Plain colours for the two patterns in the base style. A pattern takes two more drawing programs, for hardly a difference. */
+const PLAIN: Record<string, string> = { wetland_bg_11: 'rgb(211, 215, 175)', pedestrian_polygon: 'rgba(226, 230, 241, 0.38)' };
+function plain(l: LayerSpecification): LayerSpecification {
+	if (l.type !== 'fill') return l;
+	const { 'fill-pattern': pattern, ...paint } = l.paint ?? {};
+	const color = PLAIN[pattern as string];
+	return color ? { ...l, paint: { ...paint, 'fill-color': color, 'fill-antialias': false } } : l;
+}
+
 /**
  * The base style draws tunnels and bridges as 40 extra layers of their own. On a hiking map a bridge can look
  * like the road it carries, and one dashed layer is enough for tunnels.
@@ -73,7 +85,119 @@ export function slim(layers: LayerSpecification[]): LayerSpecification[] {
 const OSM = '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>';
 const HORN = '<a href="https://mapterhorn.com/attribution">© Mapterhorn</a>';
 
-export async function buildStyle(regions: Region[]): Promise<StyleSpecification> {
+const font = ['Noto Sans Regular'];
+const bold = ['Noto Sans Bold'];
+
+/** A region's trails: where they come from, their lines, and the names and marks that go above every line. */
+export function trailStyle(r: Region) {
+	const id = `trails-${r.id}`;
+	const source: VectorSourceSpecification = {
+		type: 'vector',
+		tiles: [`cairn://trails/${r.id}/{z}/{x}/{y}`],
+		minzoom: TRAILS_MIN,
+		maxzoom: TRAILS_MAX,
+		bounds: r.bbox,
+		attribution: OSM
+	};
+	const from = { source: id };
+	const lines: LayerSpecification[] = [
+		{
+			id: `routes-${r.id}`,
+			type: 'line',
+			...from,
+			'source-layer': 'routes',
+			minzoom: LOOK_ZOOM,
+			layout: { 'line-join': 'round', 'line-cap': 'round' },
+			paint: {
+				'line-color': '#e8590c',
+				'line-opacity': ['interpolate', ['linear'], ['zoom'], 7, 0.8, 11, 0.6, 14, 0.35],
+				'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 7, 1.4, 11, 3, 14, 9]
+			}
+		},
+		{
+			id: `paths-${r.id}`,
+			type: 'line',
+			...from,
+			'source-layer': 'paths',
+			minzoom: 11,
+			paint: {
+				'line-color': ['case', ['==', ['get', 'x'], 1], '#9ca3af', gradeColor],
+				'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.6, 14, 2, 17, 4],
+				'line-dasharray': [2.5, 1.2]
+			}
+		},
+		{
+			id: `tracks-${r.id}`,
+			type: 'line',
+			...from,
+			'source-layer': 'paths',
+			minzoom: 12,
+			paint: { 'line-color': '#8b6b3d', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 0.5, 16, 2.5] }
+		}
+	];
+	const marks: LayerSpecification[] = [
+		{
+			id: `route-names-${r.id}`,
+			type: 'symbol',
+			...from,
+			'source-layer': 'routes',
+			minzoom: 12,
+			layout: {
+				'symbol-placement': 'line',
+				'symbol-spacing': 400,
+				'text-field': ['coalesce', ['get', 'ref'], ['get', 'name']],
+				'text-font': bold,
+				'text-size': 11
+			},
+			paint: { 'text-color': '#9a3412', 'text-halo-color': '#fff', 'text-halo-width': 1.6 }
+		},
+		{
+			id: `pois-${r.id}`,
+			type: 'circle',
+			...from,
+			'source-layer': 'pois',
+			minzoom: 9,
+			paint: {
+				'circle-color': [
+					'match',
+					['get', 'k'],
+					'hut',
+					'#7c2d12',
+					'shelter',
+					'#a16207',
+					'water',
+					'#0284c7',
+					'parking',
+					'#475569',
+					'#4338ca'
+				],
+				'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 2, 13, 4.5, 16, 7],
+				'circle-stroke-color': '#fff',
+				'circle-stroke-width': 1.4
+			}
+		},
+		{
+			id: `poi-names-${r.id}`,
+			type: 'symbol',
+			...from,
+			'source-layer': 'pois',
+			minzoom: 12,
+			layout: {
+				'text-field': ['get', 'name'],
+				'text-font': font,
+				'text-size': 11.5,
+				'text-anchor': 'top',
+				'text-offset': [0, 0.6],
+				'text-optional': true
+			},
+			paint: { 'text-color': '#431407', 'text-halo-color': '#fff', 'text-halo-width': 1.4 }
+		}
+	];
+	return { id, source, lines, marks };
+}
+
+/** Everything the map opens with. Trails of the built regions are added as they come into view. */
+export async function buildStyle(): Promise<StyleSpecification> {
 	const base = await baseStyle();
 	if (!base) throw new Error('The base map style could not be loaded.');
 	const sprite = new URL(base.sprite as string).pathname.slice(1);
@@ -102,11 +226,9 @@ export async function buildStyle(regions: Region[]): Promise<StyleSpecification>
 		...Object.fromEntries(Object.keys(DRAWN).map((id) => [id, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }]))
 	};
 
-	const layers = slim(base.layers);
+	const layers = slim(base.layers).map(plain);
 	const labels = layers.filter((l) => l.type === 'symbol');
 	const ground = layers.filter((l) => l.type !== 'symbol' && l.type !== 'fill-extrusion' && l.type !== 'raster');
-	const font = ['Noto Sans Regular'];
-	const bold = ['Noto Sans Bold'];
 	const line = (id: string, source: string, color: string, width: number, extra = {}): LayerSpecification[] => [
 		{
 			id: `${id}-casing`,
@@ -125,114 +247,6 @@ export async function buildStyle(regions: Region[]): Promise<StyleSpecification>
 			paint: { 'line-color': color, 'line-width': width, ...extra }
 		}
 	];
-
-	const trails: LayerSpecification[] = [];
-	const marks: LayerSpecification[] = [];
-	for (const r of regions) {
-		const source = `trails-${r.id}`;
-		sources[source] = {
-			type: 'vector',
-			tiles: [`cairn://trails/${r.id}/{z}/{x}/{y}`],
-			minzoom: TRAILS_MIN,
-			maxzoom: TRAILS_MAX,
-			bounds: r.bbox,
-			attribution: OSM
-		};
-		const from = { source, 'source-layer': '' };
-		trails.push(
-			{
-				id: `routes-${r.id}`,
-				type: 'line',
-				...from,
-				'source-layer': 'routes',
-				minzoom: LOOK_ZOOM,
-				layout: { 'line-join': 'round', 'line-cap': 'round' },
-				paint: {
-					'line-color': '#e8590c',
-					'line-opacity': ['interpolate', ['linear'], ['zoom'], 7, 0.8, 11, 0.6, 14, 0.35],
-					'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 7, 1.4, 11, 3, 14, 9]
-				}
-			},
-			{
-				id: `paths-${r.id}`,
-				type: 'line',
-				...from,
-				'source-layer': 'paths',
-				minzoom: 11,
-				paint: {
-					'line-color': ['case', ['==', ['get', 'x'], 1], '#9ca3af', gradeColor],
-					'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.6, 14, 2, 17, 4],
-					'line-dasharray': [2.5, 1.2]
-				}
-			},
-			{
-				id: `tracks-${r.id}`,
-				type: 'line',
-				...from,
-				'source-layer': 'paths',
-				minzoom: 12,
-				paint: { 'line-color': '#8b6b3d', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 0.5, 16, 2.5] }
-			}
-		);
-		marks.push(
-			{
-				id: `route-names-${r.id}`,
-				type: 'symbol',
-				...from,
-				'source-layer': 'routes',
-				minzoom: 12,
-				layout: {
-					'symbol-placement': 'line',
-					'symbol-spacing': 400,
-					'text-field': ['coalesce', ['get', 'ref'], ['get', 'name']],
-					'text-font': bold,
-					'text-size': 11
-				},
-				paint: { 'text-color': '#9a3412', 'text-halo-color': '#fff', 'text-halo-width': 1.6 }
-			},
-			{
-				id: `pois-${r.id}`,
-				type: 'circle',
-				...from,
-				'source-layer': 'pois',
-				minzoom: 9,
-				paint: {
-					'circle-color': [
-						'match',
-						['get', 'k'],
-						'hut',
-						'#7c2d12',
-						'shelter',
-						'#a16207',
-						'water',
-						'#0284c7',
-						'parking',
-						'#475569',
-						'#4338ca'
-					],
-					'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 2, 13, 4.5, 16, 7],
-					'circle-stroke-color': '#fff',
-					'circle-stroke-width': 1.4
-				}
-			},
-			{
-				id: `poi-names-${r.id}`,
-				type: 'symbol',
-				...from,
-				'source-layer': 'pois',
-				minzoom: 12,
-				layout: {
-					'text-field': ['get', 'name'],
-					'text-font': font,
-					'text-size': 11.5,
-					'text-anchor': 'top',
-					'text-offset': [0, 0.6],
-					'text-optional': true
-				},
-				paint: { 'text-color': '#431407', 'text-halo-color': '#fff', 'text-halo-width': 1.4 }
-			}
-		);
-	}
 
 	return {
 		...base,
@@ -265,7 +279,6 @@ export async function buildStyle(regions: Region[]): Promise<StyleSpecification>
 				}
 			},
 			{ id: 'signed', type: 'raster', source: 'signed', minzoom: LOOK_ZOOM, paint: { 'raster-opacity': 0.75 } },
-			...trails,
 			{
 				id: 'picked',
 				type: 'line',
@@ -288,7 +301,6 @@ export async function buildStyle(regions: Region[]): Promise<StyleSpecification>
 				paint: { 'text-color': '#6b4a2b', 'text-halo-color': '#fff', 'text-halo-width': 1.2 }
 			},
 			...labels,
-			...marks,
 			{
 				id: 'draft-points',
 				type: 'circle',
