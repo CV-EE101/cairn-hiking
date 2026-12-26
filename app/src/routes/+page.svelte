@@ -27,6 +27,8 @@
 	onMount(() => {
 		prepareMap();
 		void app.start().finally(() => (ready = true));
+		const before = navigator.serviceWorker?.controller;
+		navigator.serviceWorker?.addEventListener('controllerchange', () => before && app.say('A new version is ready. Reload the page to use it.'));
 	});
 	/** Puts the tool buttons in the map's own corner, below the zoom buttons, so the two can never overlap. */
 	function dock(el: HTMLElement) {
@@ -34,7 +36,8 @@
 	}
 	function mapReady() {
 		const key = decodeURIComponent(location.hash.slice(1));
-		if (/^(region:[\w-]+:\d+|osm:\d+|own:[\w-]+)$/.test(key)) void app.show(key);
+		// Someone who has already moved on to another tab is not pulled back to the trail in the address.
+		if (app.tab === 'explore' && /^(region:[\w-]+:\d+|osm:\d+|own:[\w-]+)$/.test(key)) void app.show(key);
 		void recorder.resume();
 	}
 	function pick(t: Tab) {
