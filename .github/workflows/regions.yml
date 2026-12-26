@@ -46,6 +46,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r requirements.txt && npm ci
+      - run: python test_joining.py
       - run: python build_region.py "$REGION"
       - run: node --max-old-space-size=12000 tiles.mjs "$REGION"
       - run: node publish.mjs --upload

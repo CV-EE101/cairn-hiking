@@ -7,11 +7,13 @@ detail/*.json.gz, net/*.json.gz, and GeoJSON lines that tiles.mjs turns
 into trails.pmtiles.
 """
 import gzip
+import hashlib
 import json
 import math
 import os
 import pickle
 import re
+import string
 import subprocess
 import sys
 import time
@@ -26,6 +28,7 @@ import shapely
 from shapely.geometry import LineString, Point, shape
 
 from elevation import Terrain, tile_xy
+from joining import join, length as length_of
 
 HERE = Path(__file__).parent
 CACHE, OUT = HERE / "cache", HERE / "out"
@@ -39,8 +42,11 @@ SKIP_ROLES = {"alternative", "alternate", "excursion", "approach", "connection",
 NET_ZOOM, DETAIL_ZOOM = 11, 9
 WORKERS = min(6, os.cpu_count() or 1)
 PATH_ID = 10 ** 12  # added to a way id when a named path stands in for a route; app/src/lib/regions.ts knows this number
+OFFICIAL_ID = 2 * 10 ** 12  # the same for trails from official data
+SECTION = 10 ** 9  # added for each further section of a marked route with gaps
+USGS = "https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer/37/query"
 TRAIL_WAYS = {"path", "footway", "steps", "bridleway", "track", "via_ferrata"}
-ROAD_NAME = re.compile(r"\b(road|rd|street|st|drive|dr|lane|ln|avenue|ave|way|driveway|highway|hwy|fs|fsr|fr|nfsr|cr|county|sidewalk)\b", re.I)
+ROAD_NAME = re.compile(r"\b(road|rd|street|st|drive|dr|lane|ln|avenue|ave|way|driveway|highway|hwy|fs|fsr|fr|nfsr|cr|county|sidewalk|pike|route|motorway|boulevard|blvd|parkway)\b", re.I)
 STEP = 25  # metres between height samples
 
 
@@ -196,33 +202,122 @@ def stitch(members, ways):
     return parts, seen
 
 
-def named_trails(ways, near, covered):
-    """Join touching paths of the same name into trails, for countries where few hikes are mapped as routes."""
+def named_trails(ways, near, routes):
+    """Join paths of the same name into trails, for countries where few hikes are mapped as routes."""
+    listed = defaultdict(set)
+    for tags, members, _ in routes.values():
+        listed[tags.get("name", "").casefold()].update(members)
     groups = defaultdict(list)
-    for i in near:
+    for i in sorted(near):
         hw, _, _, name, closed, *_ = ways[i]
         if hw in TRAIL_WAYS and name and not closed and not (hw == "track" and ROAD_NAME.search(name)):
-            groups[name.casefold()].append(i)
+            if i not in listed.get(name.casefold(), ()):  # a marked route of that name already has it
+                groups[name.casefold()].append(i)
     out = {}
     for ids in groups.values():
-        at, parent = {}, {i: i for i in ids}
+        for line, used in join([ways[i][1] for i in ids]):
+            members = sorted(ids[k] for k in used)
+            lead = next((m for m in members if PATH_ID + m not in out), None)
+            if lead:
+                out[PATH_ID + lead] = ({"name": ways[lead][3]}, members, "", [line], {"src": f"https://www.openstreetmap.org/way/{lead}"})
+    return out
 
-        def root(i):
-            while parent[i] != i:
-                parent[i] = i = parent[parent[i]]
-            return i
-        for i in sorted(ids):
-            for ref in ways[i][1]:
-                parent[root(i)] = root(at.setdefault(ref[0], i))
-        joined = defaultdict(list)
-        for i in sorted(ids):
-            joined[root(i)].append(i)
-        for members in joined.values():
-            metres = {m: sum(dist(a[1:], b[1:]) for a, b in zip(ways[m][1], ways[m][1][1:])) for m in members}
-            total = sum(metres.values())
-            # Leave out short connectors and trails that a marked route already lists.
-            if total >= 800 and sum(v for m, v in metres.items() if m in covered) < total / 2:
-                out[PATH_ID + members[0]] = ({"name": ways[members[0]][3]}, members, "")
+
+def usgs_trails(area, path):
+    """Official trails from the USGS National Digital Trails data (public domain), which gathers them from the
+    National Park Service, Forest Service, state parks and others."""
+    if not path.exists() or time.time() - path.stat().st_mtime > 6 * 86400:
+        found, w, s, e, n = [], *area.bounds
+        while True:
+            q = {"where": "name IS NOT NULL", "geometry": f"{w},{s},{e},{n}", "geometryType": "esriGeometryEnvelope", "inSR": 4326,
+                 "outSR": 4326, "outFields": "name,trailtype,hikerpedestrian,sourceoriginator,permanentidentifier",
+                 "orderByFields": "objectid", "resultOffset": len(found), "resultRecordCount": 1000, "geometryPrecision": 6, "f": "geojson"}
+            for attempt in range(6):
+                try:
+                    r = requests.get(USGS, params=q, timeout=120, headers={"User-Agent": "cairn-region-builder"})
+                    r.raise_for_status()
+                    page = r.json()["features"]
+                    break
+                except (requests.RequestException, KeyError, ValueError):
+                    if attempt == 5:
+                        raise
+                    time.sleep(10 * 2 ** attempt)
+            found += page
+            if not page:
+                break
+        path.write_text(json.dumps(found), "utf8")
+    groups = defaultdict(list)
+    for f in json.loads(path.read_text("utf8")):
+        p, g = f["properties"], f["geometry"]
+        name = " ".join((p["name"] or "").split())
+        if name.isupper():
+            name = re.sub(r"\b(Nrt|Nst|Atv|Ohv|Orv|Ii|Iii)\b", lambda m: m[0].upper(), string.capwords(name))
+        if not g or not name or p["trailtype"] not in (None, "Terra Trail") or p["hikerpedestrian"] in ("N", "No"):
+            continue
+        for line in g["coordinates"] if g["type"] == "MultiLineString" else [g["coordinates"]]:
+            if len(line) > 1 and any(shapely.contains_xy(area, *line[k][:2]) for k in (0, -1)):
+                groups[name.casefold()].append((name, p["sourceoriginator"] or "USGS", p["permanentidentifier"] or "",
+                                                [((round(c[0], 5), round(c[1], 5)), c[0], c[1]) for c in line]))
+    out = {}
+    for pieces in groups.values():
+        for line, used in join([p[3] for p in pieces]):
+            name, by, _, _ = pieces[min(used)]
+            # A number that stays the same from week to week, so saved trails keep working.
+            seed = name + min(pieces[k][2] for k in used) + f"{line[0][0]:.3f}"
+            rid = OFFICIAL_ID + int(hashlib.sha1(seed.encode()).hexdigest()[:9], 16)
+            out[rid] = ({"name": name}, [], "", [line], {"src": "https://www.usgs.gov/national-digital-trails", "by": by})
+    return out
+
+
+def prefer_official(official, named, marked):
+    """Official trails win, unless OpenStreetMap has a clearly more complete line of the same name."""
+    def share(line, others):
+        """How much of a line runs within about 40 m of the others."""
+        g = LineString(line)
+        around = shapely.union_all([o.buffer(0.0004) for o in others]) if len(others) else None
+        return g.intersection(around).length / g.length if around is not None else 0
+    same = defaultdict(list)
+    for t in named.values():
+        same[t[0]["name"].casefold()].append(LineString(t[3][0]))
+    marked_lines = [LineString(p) for t in marked.values() for p in t[3]]
+    marked_tree = shapely.STRtree(marked_lines)
+    keep = {}
+    for rid, t in official.items():
+        line = t[3][0]
+        own = LineString(line)
+        near = marked_tree.query(own.buffer(0.0004), predicate="intersects")
+        if any(marked_lines[i].length < 1.5 * own.length and share(line, [marked_lines[i]]) > 0.85 for i in near):
+            continue  # the same trail is already listed as a marked route
+        if not any(g.length > 1.2 * LineString(line).length and share(line, [g]) > 0.8 for g in same[t[0]["name"].casefold()]):
+            keep[rid] = t
+    lines = [LineString(t[3][0]) for t in keep.values()]
+    names = [t[0]["name"].casefold() for t in keep.values()]
+    tree = shapely.STRtree(lines)
+
+    def listed(t):
+        """Whether an official trail already stands for this one, under the same name or a different one."""
+        line = LineString(t[3][0])
+        near = tree.query(line.buffer(0.0004), predicate="intersects")
+        if share(t[3][0], [lines[i] for i in near if names[i] == t[0]["name"].casefold()]) > 0.5:
+            return True
+        return any(lines[i].length < 1.5 * line.length and share(t[3][0], [lines[i]]) > 0.85 for i in near)
+    return keep, {rid: t for rid, t in named.items() if not listed(t)}
+
+
+def sections(routes, ways):
+    """Turn marked routes with gaps into numbered sections, so that each entry is one unbroken line."""
+    out = {}
+    for rid, (tags, members, edited) in routes.items():
+        ids = [m for m in dict.fromkeys(members) if m in ways]
+        lines = join([ways[i][1] for i in ids], shortest=300)
+        total = sum(length_of(line) for line, _ in lines)
+        if lines and length_of(lines[0][0]) >= 0.7 * total:
+            lines = lines[:1]
+        for k, (line, used) in enumerate(lines):
+            name = tags.get("name") or tags.get("ref")
+            if name:
+                named = {**tags, "name": f"{name} (section {k + 1})"} if len(lines) > 1 else tags
+                out[rid + k * SECTION] = (named, [ids[i] for i in used], edited, [line], {"src": f"https://www.openstreetmap.org/relation/{rid}"})
     return out
 
 
@@ -364,15 +459,24 @@ def main(region_id):
     index, details, features = [], defaultdict(dict), open(out / "routes.ndjson", "w", encoding="utf8")
     way_routes = Counter()
     if region.get("named_paths"):
-        listed = {m for tags, members, _ in routes.values() if tags.get("name") or tags.get("ref") for m in members}
-        extra = named_trails(ways, near, listed)
+        routes = {rid: t for rid, t in routes.items() if any(m in near for m in t[1])}
+        extra = named_trails(ways, near, routes)
         log(f"{len(extra)} trails joined from named paths")
+        if region.get("sections"):
+            routes = sections(routes, ways)
+        if region.get("official") == "usgs":  # needs "sections" too
+            official = usgs_trails(area, CACHE / f"{region_id}-usgs.json")
+            found = len(official)
+            official, extra = prefer_official(official, extra, routes)
+            log(f"{len(official)} of {found} official trails used, {len(extra)} others from OpenStreetMap, {len(routes)} marked routes")
+            terrain.preload({(int(x), int(y)) for t in official.values() for x, y in zip(*tile_xy(*np.array(t[3][0]).T, terrain.z))})
+            routes |= official
         routes |= extra
-    for rid, (tags, members, edited) in routes.items():
+    for rid, (tags, members, edited, *joined) in routes.items():
         have = [m for m in members if m in ways]
-        if not any(m in near for m in have) or not (tags.get("name") or tags.get("ref")):
+        if not joined and (not any(m in near for m in have) or not (tags.get("name") or tags.get("ref"))):
             continue
-        parts, used = stitch(members, ways)
+        parts, used = (joined[0], set(members)) if joined else stitch(members, ways)
         way_routes.update(used)
         flat = [resample(p) for p in parts]
         length = sum(f[3] for f in flat)
@@ -406,7 +510,7 @@ def main(region_id):
         index.append(rec)
         details[c][rid] = {"p": line_parts, "tags": {k: v for k, v in tags.items() if k not in ("name", "ref", "network")},
                            "e": max([edited] + [ways[m][6] for m in used]), "gs": round(graded / full, 2),
-                           "missing": len(set(members) - used)}
+                           "missing": len(set(members) - used), **(joined[1] if joined else {})}
         features.write(json.dumps({"type": "Feature", "properties": {"id": rid, "name": name, "ref": tags.get("ref", ""),
                        "nw": rec["nw"], "g": grade}, "geometry": {"type": "MultiLineString", "coordinates":
                        [[(round(x, 6), round(y, 6)) for x, y in p] for p in parts]}}, ensure_ascii=False) + "\n")
@@ -488,7 +592,7 @@ def main(region_id):
         "id": region_id, "name": region["name"], "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "extract": stamp,
         "bbox": [round(v, 4) for v in outline.bounds], "outline": shapely.geometry.mapping(outline.simplify(0.005)),
         "routes": len(index), "peaks": len(peaks), "detail": sorted(details), "net": sorted(cells),
-        "credit": "© OpenStreetMap contributors, ODbL"}, ensure_ascii=False), "utf8")
+        "credit": "© OpenStreetMap contributors, ODbL" + ("; trails from USGS National Digital Trails, public domain" if region.get("official") else "")}, ensure_ascii=False), "utf8")
     log("done")
 
 

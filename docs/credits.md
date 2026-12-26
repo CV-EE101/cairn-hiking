@@ -4,6 +4,8 @@
 | --- | --- | --- |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) | Trails, huts, water, peaks | ODbL |
 | [OpenStreetMap France](https://download.openstreetmap.fr/) | Regional extracts of the above | ODbL |
+| [Geofabrik](https://download.geofabrik.de/) | Regional extracts of the above for the USA | ODbL |
+| [USGS National Digital Trails](https://www.usgs.gov/national-digital-trails) | Official trails in the USA, gathered from the National Park Service, Forest Service, state parks and others | Public domain |
 | [OpenFreeMap](https://openfreemap.org) and [OpenMapTiles](https://www.openmaptiles.org/) | Base map | See their pages; map data is ODbL |
 | [Mapterhorn](https://mapterhorn.com/attribution) | Terrain heights and satellite | Per source, listed on their page |
 | [Waymarked Trails](https://hiking.waymarkedtrails.org) | Live signed routes | See their site; route data is ODbL |

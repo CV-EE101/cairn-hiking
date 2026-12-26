@@ -6,7 +6,9 @@
     "extracts": [
       "geofabrik:north-america/us/california/norcal"
     ],
-    "named_paths": true
+    "named_paths": true,
+    "sections": true,
+    "official": "usgs"
   },
   {
     "id": "alabama",
@@ -15,7 +17,9 @@
     "extracts": [
       "geofabrik:north-america/us/alabama"
     ],
-    "named_paths": true
+    "named_paths": true,
+    "sections": true,
+    "official": "usgs"
   },
   {
     "id": "georgia",
@@ -24,7 +28,9 @@
     "extracts": [
       "geofabrik:north-america/us/georgia"
     ],
-    "named_paths": true
+    "named_paths": true,
+    "sections": true,
+    "official": "usgs"
   },
   {
     "id": "tyrol",
