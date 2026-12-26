@@ -329,6 +329,10 @@ def sections(routes, ways):
         if lines and length_of(lines[0][0]) >= 0.7 * total:
             lines = lines[:1]
         for k, (line, used) in enumerate(lines):
+            # Walk it the way the route lists its paths, so climb and descent are not swapped.
+            place = [next((i for i in sorted(used) if tuple(end) in {(x, y) for _, x, y in ways[ids[i]][1]}), 0) for end in (line[0], line[-1])]
+            if place[0] > place[1]:
+                line = line[::-1]
             name = tags.get("name") or tags.get("ref")
             if name:
                 named = {**tags, "name": f"{name} (section {k + 1})"} if len(lines) > 1 else tags
