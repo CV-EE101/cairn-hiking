@@ -47,6 +47,7 @@ SECTION = 10 ** 9  # added for each further section of a marked route with gaps
 USGS = "https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer/37/query"
 TRAIL_WAYS = {"path", "footway", "steps", "bridleway", "track", "via_ferrata"}
 ROAD_NAME = re.compile(r"\b(road|rd|street|st|drive|dr|lane|ln|avenue|ave|way|driveway|highway|hwy|fs|fsr|fr|nfsr|cr|county|sidewalk|pike|route|motorway|boulevard|blvd|parkway)\b", re.I)
+NOT_TRAIL = re.compile(r"\b(railroad|railway|avenue|street|highway|boulevard)$", re.I)  # old rail lines and pavements
 STEP = 25  # metres between height samples
 
 
@@ -210,7 +211,7 @@ def named_trails(ways, near, routes):
     groups = defaultdict(list)
     for i in sorted(near):
         hw, _, _, name, closed, *_ = ways[i]
-        if hw in TRAIL_WAYS and name and not closed and not (hw == "track" and ROAD_NAME.search(name)):
+        if hw in TRAIL_WAYS and name and not closed and not NOT_TRAIL.search(name) and not (hw == "track" and ROAD_NAME.search(name)):
             if i not in listed.get(name.casefold(), ()):  # a marked route of that name already has it
                 groups[name.casefold()].append(i)
     out = {}
