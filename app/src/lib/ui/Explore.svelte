@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import { GRADES, LOOK_ZOOM } from '../config.ts';
+	import { effort } from '../effort.ts';
 	import { duration, km, metres, overlaps, walkingMinutes } from '../geo.ts';
 	import { any, around, holds, inSight, NOWHERE, reaches } from '../picks.ts';
 	import { findPlaces, type Place } from '../places.ts';
@@ -174,7 +175,7 @@
 				<li>
 					<button onclick={() => app.show(`region:${h.region}:${h.id}`)}>
 						<strong>{h.n}</strong>
-						<small><span class="dot" style:background={GRADES[h.g].color}></span>{GRADES[h.g].short} · {km(h.l)} · ↑ {metres(h.up)} · {duration(walkingMinutes(h.l, h.up, h.dn, app.pace))}{h.lp ? ' · loop' : ''}</small>
+						<small><span class="dot" style:background={GRADES[h.g].color}></span>{h.g ? GRADES[h.g].short : `${effort(h.l, h.up)} (est.)`} · {km(h.l)} · ↑ {metres(h.up)} · {duration(walkingMinutes(h.l, h.up, h.dn, app.pace))}{h.lp ? ' · loop' : ''}</small>
 					</button>
 				</li>
 			{/each}

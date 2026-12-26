@@ -1,5 +1,76 @@
 [
   {
+    "id": "lauterbrunnen",
+    "name": "Lauterbrunnen and the Bernese Oberland",
+    "outline": "regions/lauterbrunnen.geojson",
+    "extracts": [
+      "europe/switzerland/bern"
+    ],
+    "named_paths": true,
+    "sections": true
+  },
+  {
+    "id": "castelli",
+    "name": "Castelli Romani near Rome",
+    "outline": "regions/castelli.geojson",
+    "extracts": [
+      "europe/italy/lazio"
+    ],
+    "named_paths": true,
+    "sections": true
+  },
+  {
+    "id": "fontainebleau",
+    "name": "Fontainebleau",
+    "outline": "regions/fontainebleau.geojson",
+    "extracts": [
+      "geofabrik:europe/france/ile-de-france"
+    ],
+    "named_paths": true,
+    "sections": true
+  },
+  {
+    "id": "saxon-switzerland",
+    "name": "Saxon Switzerland",
+    "outline": "regions/saxon-switzerland.geojson",
+    "extracts": [
+      "geofabrik:europe/germany/sachsen",
+      "europe/czech_republic/ustecky"
+    ],
+    "named_paths": true,
+    "sections": true
+  },
+  {
+    "id": "bavaria",
+    "name": "Bavarian Alps and foothills",
+    "outline": "regions/bavaria.geojson",
+    "extracts": [
+      "geofabrik:europe/germany/bayern/oberbayern"
+    ],
+    "named_paths": true,
+    "sections": true
+  },
+  {
+    "id": "montserrat",
+    "name": "Montserrat",
+    "outline": "regions/montserrat.geojson",
+    "extracts": [
+      "europe/spain/catalunya"
+    ],
+    "named_paths": true,
+    "sections": true
+  },
+  {
+    "id": "gauja",
+    "name": "Gauja National Park and Sigulda",
+    "outline": "regions/gauja.geojson",
+    "extracts": [
+      "geofabrik:europe/latvia"
+    ],
+    "named_paths": true,
+    "sections": true
+  },
+  {
     "id": "napa",
     "name": "Napa, Sonoma and Marin",
     "outline": "regions/napa.geojson",

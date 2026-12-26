@@ -18,6 +18,7 @@
 <ul class="credits">
 	<li>Trails, huts, water and peaks: <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>, ODbL. The trail files built from it are under the same license.</li>
 	<li>Official trails in the USA: <a href="https://www.usgs.gov/national-digital-trails">USGS National Digital Trails</a>, public domain</li>
+	<li>Trail closures in Switzerland: Swiss Hiking Federation, FEDRO and <a href="https://www.geo.admin.ch">swisstopo</a></li>
 	<li>Base map: <a href="https://openfreemap.org">OpenFreeMap</a>, <a href="https://www.openmaptiles.org/">© OpenMapTiles</a></li>
 	<li>Terrain and satellite: <a href="https://mapterhorn.com/attribution">© Mapterhorn</a> and the agencies it lists</li>
 	<li>Live signed routes: <a href="https://hiking.waymarkedtrails.org">Waymarked Trails</a></li>

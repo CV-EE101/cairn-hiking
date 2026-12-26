@@ -10,6 +10,8 @@ on:
       region:
         description: One region id from data/regions.json, or empty for all
         default: ""
+concurrency:
+  group: regions # two builds at once could overwrite each other's region list
 permissions:
   contents: write
 jobs:

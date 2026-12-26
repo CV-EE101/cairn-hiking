@@ -132,6 +132,10 @@ def read_extract(path, bounds):
             members = [m.ref for m in o.members if m.type == "w" and m.role not in SKIP_ROLES]
             if members:
                 keep = {k: t[k] for k in ("name", "ref", "network", "from", "to", "website", "operator", "description", "osmc:symbol") if k in t}
+                if not (keep.get("name") or keep.get("ref")) and keep.get("from") and keep.get("to"):
+                    keep["name"] = f"{keep['from']} – {keep['to']}"  # many signed local trails only say where they lead
+                if "name" in keep:
+                    keep["name"] = re.sub(r"\s*[-–]\s*(fixme|\?)$", "", keep["name"], flags=re.I)
                 routes[o.id] = (keep, members, str(o.timestamp)[:10])
     return routes, ways, pois, peaks
 
@@ -141,10 +145,20 @@ def distant_peaks(outline, path):
     if not path.exists() or time.time() - path.stat().st_mtime > 30 * 86400:
         w, s, e, n = outline.bounds
         q = f'[out:json][timeout:170];node({s - 1.6:.2f},{w - 2.3:.2f},{n + 1.6:.2f},{e + 2.3:.2f})[natural=peak][name][ele];out;'
-        r = requests.post("https://overpass-api.de/api/interpreter", data={"data": q}, timeout=180,
-                          headers={"User-Agent": "cairn-region-builder"})
-        r.raise_for_status()
-        path.write_bytes(r.content)
+        for server in ("overpass-api.de", "overpass.private.coffee", "overpass.kumi.systems") * 2:
+            try:
+                r = requests.post(f"https://{server}/api/interpreter", data={"data": q}, timeout=(15, 180),
+                                  headers={"User-Agent": "cairn-region-builder"})
+                r.raise_for_status()
+                if "remark" not in r.json():  # set when a query was cut short
+                    path.write_bytes(r.content)
+                    break
+            except (requests.RequestException, ValueError) as err:
+                print(f"{server} did not give the far-off peaks: {type(err).__name__}", flush=True)
+        else:
+            print("no far-off peaks this time, only those inside the extracts", flush=True)
+            if not path.exists():
+                return {}
     out = {}
     for o in json.loads(path.read_bytes())["elements"]:
         if h := height(o["tags"]):

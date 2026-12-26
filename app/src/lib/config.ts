@@ -10,6 +10,7 @@ export const services = {
 	routeApi: 'https://hiking.waymarkedtrails.org/api/v1',
 	router: 'https://valhalla1.openstreetmap.de/route',
 	search: 'https://photon.komoot.io/api/',
+	closures: 'https://api3.geo.admin.ch/rest/services/api/MapServer/identify',
 	data: (import.meta.env.VITE_DATA_URL as string | undefined) ?? '/data' // the iPhone app sets a full address
 };
 
