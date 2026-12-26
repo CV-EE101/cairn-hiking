@@ -41,7 +41,7 @@ If sideloading does not work, open the site in Safari and use **Share → Add to
 
 ## Adding a region
 
-Add an entry to `data/regions.json` with an id, a name, an outline file and the extracts it needs. Extract names are paths on [download.openstreetmap.fr](https://download.openstreetmap.fr/extracts/), such as `europe/austria/salzburg`. The outline is a GeoJSON polygon in `data/regions/`.
+Add an entry to `data/regions.json` with an id, a name, an outline file and the extracts it needs. Extract names are paths on [download.openstreetmap.fr](https://download.openstreetmap.fr/extracts/), such as `europe/austria/salzburg`. Start the name with `geofabrik:` to use [Geofabrik](https://download.geofabrik.de/) instead, such as `geofabrik:north-america/us/alabama`. The outline is a GeoJSON polygon in `data/regions/`. Set `named_paths` to `true` where few hikes are mapped as marked routes, as in the USA: paths that touch and share a name are then listed as trails.
 
 ## Before sharing it widely
 

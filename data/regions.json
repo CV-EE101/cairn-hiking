@@ -1,5 +1,32 @@
 [
   {
+    "id": "napa",
+    "name": "Napa, Sonoma and Marin",
+    "outline": "regions/napa.geojson",
+    "extracts": [
+      "geofabrik:north-america/us/california/norcal"
+    ],
+    "named_paths": true
+  },
+  {
+    "id": "alabama",
+    "name": "Alabama",
+    "outline": "regions/alabama.geojson",
+    "extracts": [
+      "geofabrik:north-america/us/alabama"
+    ],
+    "named_paths": true
+  },
+  {
+    "id": "georgia",
+    "name": "Georgia",
+    "outline": "regions/georgia.geojson",
+    "extracts": [
+      "geofabrik:north-america/us/georgia"
+    ],
+    "named_paths": true
+  },
+  {
     "id": "tyrol",
     "name": "Tyrol, South Tyrol and Trentino",
     "outline": "regions/tyrol.geojson",
@@ -16,6 +43,7 @@
       "europe/spain/comunidad_de_madrid",
       "europe/spain/castilla_y_leon",
       "europe/spain/castilla_la_mancha"
-    ]
+    ],
+    "named_paths": true
   }
 ]

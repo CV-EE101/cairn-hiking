@@ -277,6 +277,13 @@ def edge_rows(jobs):
     return rows
 
 
+def extract_url(name):
+    """Extracts come from openstreetmap.fr, or from Geofabrik when the name starts with "geofabrik:"."""
+    if name.startswith("geofabrik:"):
+        return f"https://download.geofabrik.de/{name.removeprefix('geofabrik:')}-latest.osm.pbf"
+    return f"https://download.openstreetmap.fr/extracts/{name}-latest.osm.pbf"
+
+
 def main(region_id):
     t0 = time.time()
     log = lambda *a: print(f"{time.time() - t0:6.0f}s", *a, flush=True)
@@ -295,7 +302,7 @@ def main(region_id):
             log("downloading", e)
             part = f.with_suffix(".part")
             subprocess.run(["curl", "-fsSL", "--retry", "5", "-o", str(part),
-                            f"https://download.openstreetmap.fr/extracts/{e}-latest.osm.pbf"], check=True)
+                            extract_url(e)], check=True)
             part.rename(f)
         files.append(f)
 
