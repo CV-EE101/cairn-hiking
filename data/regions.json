@@ -75,7 +75,17 @@
     "name": "Napa, Sonoma and Marin",
     "outline": "regions/napa.geojson",
     "extracts": [
-      "geofabrik:north-america/us/california/norcal"
+      "north-america/us-west/california/marin",
+      "north-america/us-west/california/sonoma",
+      "north-america/us-west/california/napa",
+      "north-america/us-west/california/solano",
+      "north-america/us-west/california/lake",
+      "north-america/us-west/california/mendocino",
+      "north-america/us-west/california/yolo",
+      "north-america/us-west/california/contra_costa",
+      "north-america/us-west/california/san_francisco",
+      "north-america/us-west/california/alameda",
+      "north-america/us-west/california/colusa"
     ],
     "named_paths": true,
     "sections": true,
@@ -97,7 +107,7 @@
     "name": "Georgia",
     "outline": "regions/georgia.geojson",
     "extracts": [
-      "geofabrik:north-america/us/georgia"
+      "north-america/us-south/georgia"
     ],
     "named_paths": true,
     "sections": true,

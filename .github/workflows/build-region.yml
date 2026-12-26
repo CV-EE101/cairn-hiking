@@ -1,0 +1,54 @@
+name: Build one trail region
+on:
+  workflow_call:
+    inputs:
+      region:
+        type: string
+        required: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    defaults:
+      run:
+        working-directory: data
+    env:
+      REGION: ${{ inputs.region }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt && npm ci
+      - run: python test_joining.py
+      - id: key
+        run: echo "value=extracts-$REGION-$(jq -c --arg r "$REGION" '.[] | select(.id == $r) | .extracts' regions.json | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      # Map data is downloaded once a week and shared by every build in that week, to go easy on the free servers.
+      - id: week
+        run: echo "value=$(date -u -d '-3 days' +%G-%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: data/cache/*.osm.pbf
+          key: ${{ steps.key.outputs.value }}-${{ steps.week.outputs.value }}
+      - id: download
+        run: python download.py "$REGION"
+        continue-on-error: true
+      # Refused: last week's map data is better than none.
+      - if: steps.download.outcome == 'failure'
+        uses: actions/cache/restore@v6
+        with:
+          path: data/cache/*.osm.pbf
+          key: ${{ steps.key.outputs.value }}-none
+          restore-keys: ${{ steps.key.outputs.value }}-
+      - if: steps.download.outcome == 'failure'
+        run: python download.py "$REGION"
+      - run: python build_region.py "$REGION"
+      - run: node --max-old-space-size=12000 tiles.mjs "$REGION"
+      - run: node publish.mjs --upload
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}

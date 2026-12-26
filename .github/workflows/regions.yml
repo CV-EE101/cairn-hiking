@@ -19,52 +19,69 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       ids: ${{ steps.ids.outputs.ids }}
+      start: ${{ steps.ids.outputs.start }}
     steps:
       - uses: actions/checkout@v7
       - id: ids
         env:
           ONLY: ${{ inputs.region }}
-        run: echo "ids=$(jq -c --arg only "$ONLY" '[.[].id | select($only == "" or . == $only)]' data/regions.json)" >> "$GITHUB_OUTPUT"
+          EVENT: ${{ github.event_name }}
+        run: |
+          echo "start=$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" = push ]; then
+            ids=$(node data/stale.mjs) # only what the change affects
+          else
+            ids=$(jq -c --arg only "$ONLY" '[.[].id | select($only == "" or . == $only)]' data/regions.json)
+          fi
+          echo "$ids"
+          echo "ids=$ids" >> "$GITHUB_OUTPUT"
   build:
     needs: list
-    runs-on: ubuntu-latest
-    timeout-minutes: 340
+    if: needs.list.outputs.ids != '[]'
     strategy:
       fail-fast: false
       max-parallel: 1 # each run updates the shared region list
       matrix:
         region: ${{ fromJSON(needs.list.outputs.ids) }}
-    defaults:
-      run:
-        working-directory: data
-    env:
-      REGION: ${{ matrix.region }}
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: ${{ matrix.region }}
+    secrets: inherit
+  # Whatever failed gets one more try, on a new machine.
+  missed:
+    needs: [list, build]
+    if: failure() && needs.build.result == 'failure'
+    runs-on: ubuntu-latest
+    outputs:
+      ids: ${{ steps.ids.outputs.ids }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-      - run: pip install -r requirements.txt && npm ci
-      - run: python test_joining.py
-      - run: python build_region.py "$REGION"
-      - run: node --max-old-space-size=12000 tiles.mjs "$REGION"
-      - run: node publish.mjs --upload
+      - id: ids
         env:
-          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          IDS: ${{ needs.list.outputs.ids }}
+          START: ${{ needs.list.outputs.start }}
+        run: echo "ids=$(node data/stale.mjs "$START" "$IDS")" | tee -a "$GITHUB_OUTPUT"
+  again:
+    needs: missed
+    if: always() && needs.missed.result == 'success' && needs.missed.outputs.ids != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        region: ${{ fromJSON(needs.missed.outputs.ids) }}
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: ${{ matrix.region }}
+    secrets: inherit
   status:
     # GitHub switches scheduled jobs off after 60 quiet days, so each run leaves a small mark.
-    needs: build
+    needs: [build, again]
     if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: |
-          echo "Last weekly build: $(date -u +%F), ${{ needs.build.result }}" > data/status.txt
+          echo "Last weekly build: $(date -u +%F), ${{ needs.build.result }}, second try ${{ needs.again.result }}" > data/status.txt
           git config user.name github-actions
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           git add data/status.txt

@@ -5,11 +5,12 @@ import { createHash, createHmac } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { code, regions } from './code.mjs';
 
 const out = fileURLToPath(new URL('out/', import.meta.url));
-const wanted = JSON.parse(readFileSync(new URL('regions.json', import.meta.url), 'utf8')).map((r) => r.id);
+const wanted = regions.map((r) => r.id);
 const built = wanted.filter((id) => existsSync(join(out, id, 'trails.pmtiles')));
-let metas = built.map((id) => JSON.parse(readFileSync(join(out, id, 'meta.json'), 'utf8')));
+let metas = built.map((id) => ({ ...JSON.parse(readFileSync(join(out, id, 'meta.json'), 'utf8')), code: code(regions.find((r) => r.id === id)) }));
 
 const MAX_BYTES = 5e9; // the share of the free 10 GB kept for trail files
 const { R2_ACCOUNT_ID: account, R2_ACCESS_KEY_ID: id, R2_SECRET_ACCESS_KEY: secret, R2_BUCKET: bucket = 'cairn-trails' } = process.env;
