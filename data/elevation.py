@@ -10,6 +10,7 @@ from PIL import Image
 
 URL = "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp"
 SIZE = 512
+KEEP = 1500  # tiles held in memory, about 1 MB each; the rest are read from disk again when needed
 
 
 def tile_xy(lon, lat, z):
@@ -49,6 +50,8 @@ class Terrain:
         with ThreadPoolExecutor(6) as pool:
             for key, grid in pool.map(self._load, todo):
                 self.tiles[key] = grid
+                if len(self.tiles) > KEEP:
+                    del self.tiles[next(iter(self.tiles))]
 
     def sample(self, lon, lat):
         """Bilinear heights for arrays of coordinates. Missing tiles give 0."""

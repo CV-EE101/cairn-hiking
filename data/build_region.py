@@ -15,7 +15,7 @@ import re
 import subprocess
 import sys
 import time
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -42,6 +42,26 @@ PATH_ID = 10 ** 12  # added to a way id when a named path stands in for a route;
 TRAIL_WAYS = {"path", "footway", "steps", "bridleway", "track", "via_ferrata"}
 ROAD_NAME = re.compile(r"\b(road|rd|street|st|drive|dr|lane|ln|avenue|ave|way|driveway|highway|hwy|fs|fsr|fr|nfsr|cr|county|sidewalk)\b", re.I)
 STEP = 25  # metres between height samples
+
+
+class Refs:
+    """The points of one way as (node id, lon, lat), packed so that a whole state fits in memory."""
+    __slots__ = ("a",)
+
+    def __init__(self, a):
+        self.a = a if isinstance(a, np.ndarray) else np.array(a, dtype=np.float64)  # ids stay exact up to 2^53
+
+    def __len__(self):
+        return len(self.a)
+
+    def __iter__(self):
+        return ((int(i), x, y) for i, x, y in self.a.tolist())
+
+    def __getitem__(self, k):
+        if isinstance(k, slice):
+            return Refs(self.a[k])
+        i, x, y = self.a[k].tolist()
+        return int(i), x, y
 
 
 def poi_kind(t):
@@ -99,7 +119,7 @@ def read_extract(path, bounds):
             foot = t.get("foot")
             closed = foot in ("no", "private") or (t.get("access") in ("no", "private") and foot not in ("yes", "designated", "permissive"))
             ferrata = hw == "via_ferrata" or "via_ferrata_scale" in t
-            ways[o.id] = (hw, refs, SAC.get(t.get("sac_scale"), 6 if ferrata else 0), t.get("name", ""), closed,
+            ways[o.id] = (hw, Refs(refs), SAC.get(t.get("sac_scale"), 6 if ferrata else 0), t.get("name", ""), closed,
                           t.get("trail_visibility", ""), str(o.timestamp)[:10], ferrata)
         elif o.is_relation() and t.get("type") == "route" and t.get("route") in ("hiking", "foot"):
             members = [m.ref for m in o.members if m.type == "w" and m.role not in SKIP_ROLES]
@@ -301,7 +321,7 @@ def main(region_id):
         if not f.exists():
             log("downloading", e)
             part = f.with_suffix(".part")
-            subprocess.run(["curl", "-fsSL", "--retry", "5", "-o", str(part),
+            subprocess.run(["curl", "-fsSL", "--retry", "6", "--retry-all-errors", "--retry-delay", "20", "-o", str(part),
                             extract_url(e)], check=True)
             part.rename(f)
         files.append(f)
@@ -317,7 +337,8 @@ def main(region_id):
                 ways |= w
                 pois |= p
                 peaks |= k
-        parsed.write_bytes(pickle.dumps((routes, ways, pois, peaks)))
+        with open(parsed, "wb") as f:
+            pickle.dump((routes, ways, pois, peaks), f)
     peaks |= distant_peaks(outline, CACHE / f"{region_id}-peaks.json")
     log(f"read {len(routes)} routes, {len(ways)} ways, {len(pois)} pois, {len(peaks)} peaks")
 
@@ -428,18 +449,36 @@ def main(region_id):
             if use[refs[j][0]] > 1 or j == len(refs) - 1:
                 raw.append((refs[start:j + 1], g, KIND[hw]))
                 start = j
-    samples = [resample([(r[1], r[2]) for r in seg]) for seg, _, _ in raw]
-    heights = terrain.sample(np.concatenate([s[1] for s in samples]), np.concatenate([s[2] for s in samples]))
+    sizes, xs, ys = [], [], []
+    for seg, _, _ in raw:
+        _, x, y, length = resample(seg.a[:, 1:])
+        sizes.append((len(x), length))
+        xs.append(x)
+        ys.append(y)
+    xs, ys = np.concatenate(xs), np.concatenate(ys)
+    heights = np.concatenate([terrain.sample(xs[i:i + 2_000_000], ys[i:i + 2_000_000]) for i in range(0, len(xs), 2_000_000)])
+    del xs, ys
     log(f"{len(raw)} network edges, {len(heights)} height samples")
-    cells, pos, jobs = defaultdict(list), 0, []
-    for (seg, g, kind), sample in zip(raw, samples):
-        n = len(sample[1])
-        jobs.append((seg, g, kind, sample[3], heights[pos:pos + n]))
-        pos += n
-    size = 20000
+    cells = defaultdict(list)
+
+    def batches(size=20000):
+        pos = 0
+        for i in range(0, len(raw), size):
+            jobs = []
+            for (seg, g, kind), (n, length) in zip(raw[i:i + size], sizes[i:i + size]):
+                jobs.append((seg, g, kind, length, heights[pos:pos + n]))
+                pos += n
+            yield jobs
     with ProcessPoolExecutor(WORKERS) as pool:
-        for rows in pool.map(edge_rows, [jobs[i:i + size] for i in range(0, len(jobs), size)]):
-            for c, row in rows:
+        # Only a few batches wait at a time, rather than a copy of the whole network.
+        waiting = deque()
+        for jobs in batches():
+            waiting.append(pool.submit(edge_rows, jobs))
+            if len(waiting) > WORKERS * 2:
+                for c, row in waiting.popleft().result():
+                    cells[c].append(row)
+        while waiting:
+            for c, row in waiting.popleft().result():
                 cells[c].append(row)
     for c, edges in cells.items():
         save(out / "net" / f"{c}.json.gz", edges)
