@@ -434,8 +434,9 @@ def main(region_id):
         f = CACHE / f"{e.split('/')[-1]}.osm.pbf"
         if not f.exists():
             log("downloading", e)
+            # Waits longer after each refusal: Geofabrik sometimes turns away GitHub's shared machines for a while.
             part = f.with_suffix(".part")
-            subprocess.run(["curl", "-fsSL", "--retry", "6", "--retry-all-errors", "--retry-delay", "20", "-o", str(part),
+            subprocess.run(["curl", "-fsSL", "--retry", "11", "--retry-all-errors", "--retry-max-time", "1800", "-o", str(part),
                             extract_url(e)], check=True)
             part.rename(f)
         files.append(f)
