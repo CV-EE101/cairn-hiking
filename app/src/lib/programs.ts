@@ -65,7 +65,10 @@ async function start(map: MapLibre, raised: boolean, drawing: boolean, ready: Re
 	const begun: WebGLProgram[] = [];
 	for (const u of usual) {
 		if (!raised && RAISED.includes(u.name) && !(u.name === 'fog' && map.getPitch() >= 60)) continue;
-		while (drawing && map.isMoving()) await pause(100);
+		if (drawing) {
+			do await pause(16);
+			while (map.isMoving());
+		}
 		const has = u.has?.split(' ').map((h) => `#define HAS_UNIFORM_${h}`) ?? [];
 		const variant = {
 			name: u.name,
@@ -87,7 +90,7 @@ async function start(map: MapLibre, raised: boolean, drawing: boolean, ready: Re
 		gl.linkProgram(program);
 		begun.push(program);
 		ready.push({ variant, program });
-		// A browser that builds them one after another would hold up a map in use for all of them. This lets it draw in between.
+		// A browser that builds them one after another gets the next one when this one is done.
 		if (drawing && !together) await built(gl, null, [program]);
 	}
 	await built(gl, together, begun);
