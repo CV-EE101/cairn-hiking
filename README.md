@@ -11,6 +11,7 @@ A free, open source hiking map for the web, with nothing to pay to use it or to 
 - Recording with off-route alerts, while the screen is on
 - Offline areas that keep working in airplane mode
 - 3D map, route fly-through, contours, slope shading and satellite
+- Press and hold anywhere to drop a pin with its coordinates and a Google Maps link
 - A 360° peak viewer that names the summits you can see
 
 ## Run it on your computer

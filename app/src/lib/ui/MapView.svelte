@@ -68,7 +68,8 @@
 				const metres = ((40075016 * Math.cos((p[1] * Math.PI) / 180)) / 2 ** map!.getZoom() / 512) * 10;
 				void app.tap(p, [...found.values()], metres);
 			});
-			map.on('contextmenu', (e) => (app.viewer = [e.lngLat.lng, e.lngLat.lat]));
+			// A held finger also arrives here, as an event the map library makes up itself. That one drops a pin instead.
+			map.on('contextmenu', (e) => e.originalEvent.isTrusted && (app.viewer = [e.lngLat.lng, e.lngLat.lat]));
 			let looking = false;
 			map.on('mousemove', (e) => {
 				if (looking || map!.isMoving()) return;

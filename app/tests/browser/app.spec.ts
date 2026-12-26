@@ -211,6 +211,84 @@ for (const [name, size] of [['computer', { width: 1280, height: 800 }], ['phone'
 		expect(panel.x + panel.width).toBeLessThanOrEqual(boxes[1]!.x);
 	});
 
+test('holding the mouse still drops a pin with coordinates and a Google Maps link', async ({ page, context }) => {
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	await open(page);
+	const pin = page.locator('.pin');
+	const hold = async (x: number, y: number, ms = 700) => {
+		await page.mouse.move(x, y);
+		await page.mouse.down();
+		await page.waitForTimeout(ms);
+		await page.mouse.up();
+	};
+	await page.mouse.move(800, 420);
+	await page.mouse.down();
+	await page.mouse.move(850, 440, { steps: 4 }); // a drag
+	await page.waitForTimeout(700);
+	await page.mouse.up();
+	await expect(pin).toHaveCount(0);
+	const lookups: string[] = [];
+	page.on('request', (q) => q.url().includes('/api/v1/list') && lookups.push(q.url()));
+	const heading = page.locator('section h2').first();
+	await hold(900, 420);
+	await expect(pin).toBeVisible();
+	const read = async () => (await pin.locator('strong').innerText()).split(', ').map(Number);
+	const [lat, lon] = await read();
+	expect(Math.abs(lat - 47.29)).toBeLessThan(0.05);
+	expect(Math.abs(lon - 11.38)).toBeLessThan(0.1);
+	await expect(pin.getByRole('link', { name: 'Google Maps' })).toHaveAttribute('href', `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(5)}%2C${lon.toFixed(5)}`);
+	await pin.getByRole('button', { name: 'Copy' }).click();
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await pin.locator('strong').innerText());
+	await page.waitForTimeout(1000);
+	expect(lookups).toEqual([]); // letting go was not a tap on a trail
+	expect(await heading.innerText()).toMatch(/trails in view/);
+	await hold(1000, 600);
+	await expect(pin).toHaveCount(1);
+	await expect.poll(async () => (await read())[0]).toBeLessThan(lat);
+	await pin.getByRole('button', { name: /close/i }).click();
+	await expect(pin).toHaveCount(0);
+	await expect(page.locator('.maplibregl-marker')).toHaveCount(0);
+	await page.mouse.click(900, 420, { button: 'right' });
+	await expect(page.locator('.viewer')).toBeVisible(); // still the peak viewer
+});
+
+test.describe('on a phone', () => {
+	test.use({ viewport: { width: 390, height: 760 }, hasTouch: true, isMobile: true });
+	test('holding a finger drops a pin, and its card stays clear of the panel', async ({ page, context }) => {
+		await open(page);
+		const cdp = await context.newCDPSession(page);
+		const send = (type: 'touchStart' | 'touchEnd', touchPoints: { x: number; y: number; id: number }[]) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+		const pin = page.locator('.pin');
+		const finger = { x: 40, y: 340, id: 0 };
+		await send('touchStart', [finger]);
+		await send('touchStart', [finger, { x: 200, y: 200, id: 1 }]); // two fingers are a zoom
+		await page.waitForTimeout(700);
+		await send('touchEnd', []);
+		await expect(pin).toHaveCount(0);
+		for (const spot of [finger, { x: 270, y: 60, id: 0 }]) {
+			await send('touchStart', [spot]);
+			await expect(pin).toBeVisible();
+			await page.waitForTimeout(700);
+			await send('touchEnd', []);
+			await page.waitForTimeout(600);
+			const buttons = (await page.locator('.tools').boundingBox())!;
+			const panel = (await page.locator('main').boundingBox())!;
+			// The map takes a moment to slide the card clear.
+			await expect(async () => {
+				const card = (await pin.locator('.maplibregl-popup-content').boundingBox())!;
+				expect(card.x).toBeGreaterThanOrEqual(0);
+				expect(card.y).toBeGreaterThanOrEqual(0);
+				expect(card.x + card.width).toBeLessThanOrEqual(buttons.x);
+				expect(card.y + card.height).toBeLessThanOrEqual(panel.y);
+			}).toPass({ timeout: 5000 });
+			await expect(page.locator('.viewer')).toHaveCount(0);
+			await page.screenshot({ path: `test-results/pin-${spot.y}.png` });
+		}
+		await pin.getByRole('button', { name: 'Peaks from here' }).click();
+		await expect(page.locator('.viewer')).toBeVisible();
+	});
+});
+
 test('outside the built regions the list says so and leads back', async ({ page }) => {
 	await open(page, [9.9, 46.5], 11); // Switzerland, close to the edge of Tyrol
 	await expect(page.getByText('No trail list here yet')).toBeVisible();

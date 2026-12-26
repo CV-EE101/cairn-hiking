@@ -10,6 +10,7 @@
 	import MapView from '#lib/ui/MapView.svelte';
 	import Offline from '#lib/ui/Offline.svelte';
 	import PeakViewer from '#lib/ui/PeakViewer.svelte';
+	import Pin from '#lib/ui/Pin.svelte';
 	import Plan from '#lib/ui/Plan.svelte';
 	import RecordHike from '#lib/ui/Record.svelte';
 	import Saved from '#lib/ui/Saved.svelte';
@@ -116,6 +117,7 @@
 	</div>
 {/if}
 
+{#if app.map}<Pin />{/if}
 {#if app.viewer}{#key app.viewer}<PeakViewer at={app.viewer} />{/key}{/if}
 {#if !app.online}<p class="offline">No signal. Saved areas still work.</p>{/if}
 {#if app.loading || app.message}<p class="toast" role="status">{app.loading || app.message}</p>{/if}
