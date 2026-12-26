@@ -1,8 +1,8 @@
 <script lang="ts">
 	import '../app.css';
 	import { onMount } from 'svelte';
-	import { APP_NAME } from '#lib/config.ts';
-	import { SLOPES } from '#lib/protocol.ts';
+	import { APP_NAME, SLOPES } from '#lib/config.ts';
+	import { prepareMap } from '#lib/protocol.ts';
 	import { recorder } from '#lib/recorder.svelte.ts';
 	import { app, type Tab } from '#lib/state.svelte.ts';
 	import About from '#lib/ui/About.svelte';
@@ -25,8 +25,13 @@
 		['about', 'About']
 	];
 	onMount(() => {
+		prepareMap();
 		void app.start().finally(() => (ready = true));
 	});
+	/** Puts the tool buttons in the map's own corner, below the zoom buttons, so the two can never overlap. */
+	function dock(el: HTMLElement) {
+		app.map!.addControl({ onAdd: () => el, onRemove: () => el.remove() }, 'top-right');
+	}
 	function mapReady() {
 		const key = decodeURIComponent(location.hash.slice(1));
 		if (/^(region:[\w-]+:\d+|osm:\d+|own:[\w-]+)$/.test(key)) void app.show(key);
@@ -90,22 +95,22 @@
 </main>
 
 {#if app.map}
-	<div class="tools">
+	<div class="tools maplibregl-ctrl" {@attach dock}>
 		<button onclick={() => app.setLook({ three: !app.look.three })} aria-pressed={app.look.three}>3D</button>
 		<button onclick={() => (layers = !layers)} aria-expanded={layers}>Layers</button>
 		<button onclick={look} title="See the skyline from the middle of the map, or right-click any point">Peaks</button>
 		<button onclick={where}>Locate</button>
+		{#if layers}
+			<div class="layers">
+				{#each switches as [key, label] (key)}
+					<label class="check"><input type="checkbox" checked={app.look[key]} onchange={(e) => app.setLook({ [key]: e.currentTarget.checked })} /> {label}</label>
+				{/each}
+				{#if app.look.slope}
+					<p class="key">{#each SLOPES as s (s.from)}<span><i style:background="rgb({s.color})"></i>{s.from}°+</span>{/each}</p>
+				{/if}
+			</div>
+		{/if}
 	</div>
-	{#if layers}
-		<div class="layers">
-			{#each switches as [key, label] (key)}
-				<label class="check"><input type="checkbox" checked={app.look[key]} onchange={(e) => app.setLook({ [key]: e.currentTarget.checked })} /> {label}</label>
-			{/each}
-			{#if app.look.slope}
-				<p class="key">{#each SLOPES as s (s.from)}<span><i style:background="rgb({s.color})"></i>{s.from}°+</span>{/each}</p>
-			{/if}
-		</div>
-	{/if}
 {/if}
 
 {#if app.viewer}{#key app.viewer}<PeakViewer at={app.viewer} />{/key}{/if}

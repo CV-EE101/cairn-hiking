@@ -152,6 +152,65 @@ test('3D and fly-through move along the trail', async ({ page }) => {
 	await page.getByRole('button', { name: 'Stop' }).click();
 });
 
+test('from far out the map asks to come closer, and a picked region brings its trails', async ({ page }) => {
+	const worldwide: string[] = [];
+	page.on('request', (r) => r.url().includes('tile.waymarkedtrails.org') && worldwide.push(r.url()));
+	await open(page, [17, 47], 4.3);
+	await expect(page.getByRole('heading', { name: 'Zoom in to see trails' })).toBeVisible();
+	await page.waitForTimeout(2000);
+	expect(worldwide).toEqual([]);
+	const tyrol = page.getByRole('checkbox', { name: /^Tyrol/ });
+	await tyrol.check();
+	await expect(page.getByText(/[1-9][\d,]* trails in view/)).toBeVisible({ timeout: 20_000 });
+	await expect(tyrol).toBeChecked(); // the choices stay open, so a second area is one more tap
+	const chip = page.getByRole('button', { name: /^Stop showing only Tyrol/ });
+	await page.reload();
+	await expect(chip).toBeVisible({ timeout: 30_000 });
+	expect(worldwide).toEqual([]); // only the picked region draws trails
+	await chip.click();
+	await expect(chip).toBeHidden();
+});
+
+test('only the trails around a picked town are shown', async ({ page }) => {
+	await open(page, [11.6, 47.2], 9.5);
+	const count = async () => +(await page.locator('.head h2').innerText()).replace(/\D/g, '');
+	await expect.poll(count).toBeGreaterThan(300);
+	await page.getByRole('button', { name: 'Choose areas' }).click();
+	await page.getByLabel('Add a city or place').fill('Innsbruck');
+	await page.getByRole('button', { name: 'Find' }).click();
+	await page.locator('fieldset .list button').first().click();
+	const reach = page.getByLabel('Distance around Innsbruck');
+	await expect(reach).toHaveValue('20');
+	await expect.poll(count).toBeGreaterThan(20);
+	const wide = await count();
+	await reach.selectOption('5');
+	await expect.poll(count).toBeLessThan(wide);
+	expect(await count()).toBeGreaterThan(0);
+	// Somewhere else nothing shows, and there is a way back.
+	await page.getByLabel('Search trails and places').fill('Zermatt');
+	await page.getByRole('button', { name: 'Search', exact: true }).click();
+	await page.locator('.places button').first().click();
+	await expect(page.getByText('You are looking outside the areas you chose.')).toBeVisible({ timeout: 20_000 });
+	await page.getByRole('button', { name: 'Go back to them' }).click();
+	await expect.poll(count).toBeGreaterThan(0);
+	await page.getByRole('button', { name: 'Remove Innsbruck' }).click();
+	await expect(reach).toBeHidden();
+});
+
+for (const [name, size] of [['computer', { width: 1280, height: 800 }], ['phone', { width: 390, height: 760 }]] as const)
+	test(`the buttons beside the map keep apart on a ${name}`, async ({ page }) => {
+		await page.setViewportSize(size);
+		await open(page);
+		const boxes = [await page.locator('.maplibregl-ctrl-compass').boundingBox()];
+		for (const b of await page.locator('.tools > button').all()) boxes.push(await b.boundingBox());
+		expect(boxes).toHaveLength(5);
+		for (let i = 1; i < boxes.length; i++) expect(boxes[i]!.y - (boxes[i - 1]!.y + boxes[i - 1]!.height)).toBeGreaterThanOrEqual(10);
+		await page.getByRole('button', { name: 'Layers' }).click();
+		const panel = (await page.locator('.layers').boundingBox())!;
+		expect(panel.x).toBeGreaterThanOrEqual(0);
+		expect(panel.x + panel.width).toBeLessThanOrEqual(boxes[1]!.x);
+	});
+
 test('outside the built regions the list says so and leads back', async ({ page }) => {
 	await open(page, [9.9, 46.5], 11); // Switzerland, close to the edge of Tyrol
 	await expect(page.getByText('No trail list here yet')).toBeVisible();

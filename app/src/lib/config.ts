@@ -14,11 +14,27 @@ export const services = {
 };
 
 export const TERRAIN_MAX = 12;
+export const TRAILS_MIN = 6;
 export const TRAILS_MAX = 13;
 export const BASE_MAX = 14;
 
+/** Zoomed out further than this, trails only show in areas someone picked, never a whole continent at once. */
+export const LOOK_ZOOM = 8;
+/** Zoomed out further than this, hills are too small to see, so the 3D ground stays flat. */
+export const GROUND_ZOOM = 8;
+/** Zoomed out further than this, shaded relief is only texture, so its files are not loaded. */
+export const RELIEF_ZOOM = 7;
+
+/** Colours for ground steeper than 30, 35, 40 and 45 degrees, as on avalanche maps. */
+export const SLOPES = [
+	{ from: 30, color: [246, 214, 74] },
+	{ from: 35, color: [240, 140, 40] },
+	{ from: 40, color: [214, 48, 49] },
+	{ from: 45, color: [124, 58, 173] }
+];
+
 export const GRADES = [
-	{ name: 'Not graded', short: '?', color: '#6b7280' },
+	{ name: 'Not graded', short: 'Not graded', color: '#6b7280' },
 	{ name: 'Easy hiking (T1)', short: 'T1', color: '#d9a400' },
 	{ name: 'Mountain hiking (T2)', short: 'T2', color: '#d9480f' },
 	{ name: 'Demanding mountain hiking (T3)', short: 'T3', color: '#b91c1c' },

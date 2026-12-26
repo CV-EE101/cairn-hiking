@@ -1,14 +1,19 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
-	import { GRADES, services } from '../config.ts';
-	import { duration, km, metres, overlaps, walkingMinutes, type BBox } from '../geo.ts';
+	import { onMount, untrack } from 'svelte';
+	import { GRADES, LOOK_ZOOM } from '../config.ts';
+	import { duration, km, metres, overlaps, walkingMinutes } from '../geo.ts';
+	import { any, around, holds, inSight, NOWHERE, reaches } from '../picks.ts';
+	import { findPlaces, type Place } from '../places.ts';
 	import { inView, loadIndex, type Hit } from '../regions.ts';
 	import { app } from '../state.svelte.ts';
+	import Areas from './Areas.svelte';
 	import TrailPage from './TrailPage.svelte';
 
 	let text = $state('');
 	let hits = $state.raw<Hit[]>([]);
-	let view = $state.raw<BBox | null>(null);
+	/** Ids of the regions whose lists are in `hits`. */
+	let loaded = $state('');
+	let areas = $state(false);
 	let filters = $state(false);
 	let maxKm = $state(40);
 	let minKm = $state(0);
@@ -18,12 +23,22 @@
 	let hut = $state(false);
 	let water = $state(false);
 	let sort = $state<'long' | 'short' | 'climb'>('short');
-	let places = $state.raw<{ name: string; where: string; at: [number, number]; extent?: BBox }[] | null>(null);
+	let places = $state.raw<Place[] | null>(null);
 	let limit = $state(40);
 
 	const active = $derived(minKm > 0 || maxKm < 40 || maxUp < 3000 || maxGrade < 6 || loop || hut || water);
 	const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 	const query = $derived(fold(text.trim()));
+	const some = $derived(any(app.picks));
+	const picked = $derived([...app.regions.filter((r) => app.picks.regions.includes(r.id)), ...app.picks.towns]);
+	// Zoomed far out with no area picked, the map draws no trails and there is nothing to list.
+	const far = $derived(!some && (app.sight?.zoom ?? 0) < LOOK_ZOOM);
+	const lost = $derived(far && !query);
+	const here = $derived(app.regions.filter((r) => (some ? reaches(app.picks, r) : !far && !!app.sight && inView(r, app.sight.box))));
+	// Lists only exist for the built regions; elsewhere "0 trails" would be misleading.
+	const outside = $derived(!query && !far && !here.length);
+	// Only the lists that are needed are loaded. A search by name looks through all of them.
+	const need = $derived((query ? app.regions : here).map((r) => r.id).join(' '));
 	const passing = $derived(
 		hits.filter(
 			(h) =>
@@ -36,40 +51,34 @@
 				(!water || h.w)
 		)
 	);
-	// Lists only exist for the built regions; elsewhere "0 trails" would be misleading.
-	const outside = $derived(!query && !!view && !app.regions.some((r) => inView(r, view!)));
 	const shown = $derived(
-		passing
-			.filter((h) => (query ? fold(`${h.n} ${h.r}`).includes(query) : view && !outside && overlaps(h.b, view)))
-			.sort((a, b) => (sort === 'long' ? b.l - a.l : sort === 'climb' ? b.up - a.up : a.l - b.l))
+		(query
+			? passing.filter((h) => fold(`${h.n} ${h.r}`).includes(query))
+			: far || outside
+				? []
+				: passing.filter((h) => overlaps(h.b, app.sight!.box) && (!some || holds(app.picks, h)))
+		).sort((a, b) => (sort === 'long' ? b.l - a.l : sort === 'climb' ? b.up - a.up : a.l - b.l))
 	);
+	const loading = $derived(need !== '' && loaded !== need);
 
 	$effect(() => {
-		const regions = app.regions;
-		Promise.all(regions.map((r) => loadIndex(r).catch(() => []))).then((v) => (hits = v.flat()));
+		const ids = need;
+		if (!ids || ids === untrack(() => loaded)) return;
+		const regions = untrack(() => app.regions).filter((r) => ids.split(' ').includes(r.id));
+		Promise.all(regions.map((r) => loadIndex(r).catch(() => []))).then((v) => {
+			if (ids === need) [hits, loaded] = [v.flat(), ids];
+		});
 	});
 	$effect(() => {
-		const m = app.map;
-		if (!m) return;
-		const read = (e?: object) => {
-			if (e && 'planning' in e) return;
-			const b = m.getBounds();
-			view = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
-			limit = 40;
-		};
-		read();
-		m.on('moveend', read);
-		return () => m.off('moveend', read);
+		void app.sight;
+		limit = 40;
 	});
 	// The map shows the same trails as the list.
 	$effect(() => {
-		const m = app.map;
-		if (!m) return;
-		for (const r of app.regions) {
-			const only = active ? (['in', ['get', 'id'], ['literal', passing.filter((h) => h.region === r.id).map((h) => h.id)]] as never) : null;
-			m.setFilter(`routes-${r.id}`, only);
-			m.setFilter(`route-names-${r.id}`, only);
-		}
+		if (!active || !loaded) return app.filter(null);
+		const left = new Map(loaded.split(' ').map((id) => [id, [] as number[]]));
+		for (const h of passing) left.get(h.region)?.push(h.id);
+		app.filter(left);
 	});
 
 	async function search(e: Event) {
@@ -78,32 +87,26 @@
 		if (!app.online) return app.say('Place search needs signal. Saved trails are still searched by name.');
 		app.loading = 'Searching…';
 		try {
-			const c = app.map?.getCenter();
-			const near = c ? `&lat=${c.lat.toFixed(2)}&lon=${c.lng.toFixed(2)}` : '';
-			const r = await fetch(`${services.search}?q=${encodeURIComponent(text.trim())}&limit=6&lang=en${near}`);
-			if (!r.ok) throw new Error();
-			places = (await r.json()).features.map((f: any) => {
-				const x = f.properties.extent;
-				return {
-					name: f.properties.name ?? text,
-					where: [f.properties.osm_value?.replaceAll('_', ' '), f.properties.county ?? f.properties.state, f.properties.country].filter(Boolean).join(', '),
-					at: f.geometry.coordinates,
-					extent: x && [x[0], x[3], x[2], x[1]]
-				};
-			});
+			places = await findPlaces(text.trim(), app.map?.getCenter());
 		} catch {
 			app.say('Place search did not answer. Try again in a minute.');
 		} finally {
 			app.loading = '';
 		}
 	}
-	function go(p: { at: [number, number]; extent?: BBox }) {
+	function go(p: Place) {
 		if (p.extent) app.map?.fitBounds(p.extent, { maxZoom: 14 });
 		else app.map?.flyTo({ center: p.at, zoom: 13.5 });
 		places = null;
 		text = '';
 	}
-	onMount(() => () => (app.choices = []));
+	function unpick(p: (typeof picked)[number]) {
+		app.setPicks({ regions: app.picks.regions.filter((id) => !('id' in p) || id !== p.id), towns: app.picks.towns.filter((t) => t !== p) });
+	}
+	onMount(() => () => {
+		app.choices = [];
+		app.filter(null);
+	});
 </script>
 
 {#if app.trail}
@@ -130,7 +133,18 @@
 			{/each}
 		</ul>
 	{/if}
-	<button class="quiet" onclick={() => (filters = !filters)} aria-expanded={filters}>{filters ? 'Hide filters' : 'Filters'}{active ? ' (on)' : ''}</button>
+	<div class="bar">
+		{#if !lost}<button class="quiet" onclick={() => (areas = !areas)} aria-expanded={areas}>{areas ? 'Hide areas' : 'Choose areas'}</button>{/if}
+		<button class="quiet" onclick={() => (filters = !filters)} aria-expanded={filters}>{filters ? 'Hide filters' : 'Filters'}{active ? ' (on)' : ''}</button>
+	</div>
+	{#if lost}
+		<h2>Zoom in to see trails</h2>
+		<p class="note">Trails show where you are looking. To see them from further out, choose where:</p>
+	{/if}
+	{#if areas || lost}<Areas onpick={() => (areas = true)} />
+	{:else if some}
+		<p class="chips">Only in {#each picked as p (p)}<button onclick={() => unpick(p)} aria-label="Stop showing only {p.name}">{p.name}{'km' in p ? `, ${p.km} km` : ''} <span aria-hidden="true">×</span></button>{/each}</p>
+	{/if}
 	{#if filters}
 		<fieldset>
 			<label>At least <output>{minKm} km</output><input type="range" min="0" max="30" bind:value={minKm} /></label>
@@ -150,27 +164,37 @@
 			{#if active}<button type="button" class="quiet" onclick={() => ((minKm = 0), (maxKm = 40), (maxUp = 3000), (maxGrade = 6), (loop = hut = water = false))}>Clear filters</button>{/if}
 		</fieldset>
 	{/if}
-	<div class="head">
-		<h2>{#if outside}No trail list here yet{:else}{shown.length.toLocaleString('en')} {shown.length === 1 ? 'trail' : 'trails'} {query ? 'by that name' : 'in view'}{/if}</h2>
-		<select bind:value={sort} aria-label="Sort trails"><option value="short">Shortest first</option><option value="long">Longest first</option><option value="climb">Most climb first</option></select>
-	</div>
-	<ul class="list">
-		{#each shown.slice(0, limit) as h (h.region + h.id)}
-			<li>
-				<button onclick={() => app.show(`region:${h.region}:${h.id}`)}>
-					<strong>{h.n}</strong>
-					<small><span class="dot" style:background={GRADES[h.g].color}></span>{GRADES[h.g].short} · {km(h.l)} · ↑ {metres(h.up)} · {duration(walkingMinutes(h.l, h.up, h.dn, app.pace))}{h.lp ? ' · loop' : ''}</small>
-				</button>
-			</li>
-		{/each}
-	</ul>
-	{#if shown.length > limit}<button class="quiet" onclick={() => (limit += 60)}>Show more</button>{/if}
-	{#if !shown.length}
-		<p class="note">
-			{#if active}No trails match these filters here.{:else}{#if app.regions.length}Lists and filters cover {app.regions.map((r) => r.name).join('; ')}. Everywhere else, tap{:else}Tap{/if} a marked trail on the map to open it.{/if}
-		</p>
-		{#if outside}
-			{#each app.regions as r (r.id)}<button type="button" onclick={() => app.map?.fitBounds(r.bbox, { padding: 20 })}>Go to {r.name}</button>{/each}
+	{#if !lost}
+		<div class="head">
+			<h2>{#if outside}No trail list here yet{:else if loading && !shown.length}Loading trails…{:else}{shown.length.toLocaleString('en')} {shown.length === 1 ? 'trail' : 'trails'} {query ? 'by that name' : 'in view'}{/if}</h2>
+			{#if shown.length > 1}<select bind:value={sort} aria-label="Sort trails"><option value="short">Shortest first</option><option value="long">Longest first</option><option value="climb">Most climb first</option></select>{/if}
+		</div>
+		<ul class="list">
+			{#each shown.slice(0, limit) as h (h.region + h.id)}
+				<li>
+					<button onclick={() => app.show(`region:${h.region}:${h.id}`)}>
+						<strong>{h.n}</strong>
+						<small><span class="dot" style:background={GRADES[h.g].color}></span>{GRADES[h.g].short} · {km(h.l)} · ↑ {metres(h.up)} · {duration(walkingMinutes(h.l, h.up, h.dn, app.pace))}{h.lp ? ' · loop' : ''}</small>
+					</button>
+				</li>
+			{/each}
+		</ul>
+		{#if shown.length > limit}<button class="quiet" onclick={() => (limit += 60)}>Show more</button>{/if}
+		{#if !shown.length && !loading}
+			{#if some && !query && !inSight(app.picks, app.regions, app.sight!.box)}
+				<p class="note">You are looking outside the areas you chose.</p>
+				<div class="actions">
+					<button type="button" onclick={() => app.frame(around(app.picks, app.regions)!)}>Go back to them</button>
+					<button type="button" onclick={() => app.setPicks(NOWHERE)}>Show trails wherever I look</button>
+				</div>
+			{:else}
+				<p class="note">
+					{#if active}No trails match these filters here.{:else}{#if app.regions.length}Lists and filters cover {app.regions.map((r) => r.name).join('; ')}. Everywhere else, tap{:else}Tap{/if} a marked trail on the map to open it.{/if}
+				</p>
+				{#if outside && !some}
+					<div class="actions">{#each app.regions as r (r.id)}<button type="button" onclick={() => app.frame(r.bbox, LOOK_ZOOM + 0.2)}>Go to {r.name}</button>{/each}</div>
+				{/if}
+			{/if}
 		{/if}
 	{/if}
 {/if}
@@ -199,6 +223,28 @@
 		flex-wrap: wrap;
 		gap: 0.8rem;
 		font-size: 0.9rem;
+	}
+	.bar {
+		display: flex;
+		gap: 1.2rem;
+	}
+	.chips {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem;
+		margin: 0.1rem 0 0.5rem;
+		font-size: 0.88rem;
+		color: var(--quiet);
+	}
+	.chips button {
+		min-height: 32px;
+		padding: 0.15rem 0.7rem;
+		border-color: var(--moss);
+		border-radius: 16px;
+		background: var(--moss-soft);
+		color: var(--ink);
+		text-align: left;
 	}
 	.head {
 		display: flex;

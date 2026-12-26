@@ -17,6 +17,8 @@ export type Trail = {
 	notes?: string;
 	website?: string;
 	source?: string;
+	/** Who mapped it, when that is not OpenStreetMap. */
+	by?: string;
 	missing?: number;
 	created?: number;
 	seconds?: number;

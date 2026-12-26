@@ -44,6 +44,9 @@ type Detail = {
 	e: string;
 	gs: number;
 	missing: number;
+	/** Where the trail comes from, when that is not OpenStreetMap: a link and the name of the source. */
+	src?: string;
+	by?: string;
 };
 export type Peak = [name: string, ele: number, lon: number, lat: number];
 
@@ -72,8 +75,10 @@ function cached<T>(name: string): Promise<T | null> {
 }
 
 export async function loadIndex(region: Region): Promise<Hit[]> {
-	const hits = await cached<Hit[]>(`data/${region.id}/index.json.gz`);
-	return (hits ?? []).map((h) => ({ ...h, region: region.id }));
+	const hits = (await cached<Hit[]>(`data/${region.id}/index.json.gz`)) ?? [];
+	// Everyone gets the same list, so it is only filled in once.
+	if (hits[0] && !hits[0].region) for (const h of hits) h.region = region.id;
+	return hits;
 }
 export const loadPeaks = (id: string) => cached<Peak[]>(`data/${id}/peaks.json.gz`);
 
@@ -120,7 +125,8 @@ async function openRegional(region: string, id: number): Promise<Trail | null> {
 		notes: d.tags.description,
 		website: d.tags.website,
 		missing: d.missing,
-		source: `https://www.openstreetmap.org/${id > PATH_ID ? `way/${id - PATH_ID}` : `relation/${id}`}`
+		source: d.src ?? `https://www.openstreetmap.org/${id > PATH_ID ? `way/${id - PATH_ID}` : `relation/${id}`}`,
+		by: d.by
 	};
 }
 

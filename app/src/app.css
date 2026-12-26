@@ -261,16 +261,21 @@ section {
 	padding: 0.9rem 1rem 1.2rem;
 	overscroll-behavior: contain;
 }
-.tools {
-	position: fixed;
-	z-index: 5;
-	right: 10px;
-	top: 128px;
-	display: grid;
-	gap: 6px;
+/* The zoom buttons and the tools below them form one column of equal buttons. */
+.maplibregl-ctrl-top-right .maplibregl-ctrl-group button {
+	width: 56px;
+	height: 40px;
 }
-.tools button {
-	padding: 0.3rem 0.5rem;
+.maplibregl-ctrl-top-right .tools {
+	position: relative;
+	display: grid;
+	gap: 10px;
+	margin-top: 18px;
+	font: 1rem/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+.tools > button {
+	width: 56px;
+	padding: 0;
 	font-size: 0.82rem;
 	box-shadow: 0 1px 4px rgb(20 32 28 / 0.2);
 }
@@ -279,10 +284,10 @@ section {
 	color: #fff;
 }
 .layers {
-	position: fixed;
-	z-index: 6;
-	right: 84px;
-	top: 128px;
+	position: absolute;
+	right: calc(100% + 12px);
+	top: 0;
+	width: max-content;
 	background: var(--paper);
 	border-radius: 10px;
 	padding: 0.4rem 0.9rem;
@@ -342,6 +347,14 @@ section {
 	}
 	nav button.on {
 		box-shadow: inset 0 3px #e8a33d;
+	}
+	/* Two fingers zoom a phone, and the space above the panel is short. */
+	.maplibregl-ctrl-zoom-in,
+	.maplibregl-ctrl-zoom-out {
+		display: none !important;
+	}
+	.maplibregl-ctrl-top-right .tools {
+		margin-top: 12px;
 	}
 	.offline,
 	.maplibregl-ctrl-bottom-right {

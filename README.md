@@ -4,6 +4,7 @@ A free, open source hiking map for the web, with nothing to pay to use it or to 
 
 - Signed hiking routes worldwide, live from OpenStreetMap
 - Full regions with search and filters for length, climb, grade, loops, huts and water. The first is Tyrol, South Tyrol and Trentino.
+- Trails shown only where you look, or only in the regions and towns you choose
 - Trail pages with an elevation profile, difficulty and walking time
 - Route drawing that snaps to trails, online or from saved paths
 - GPX import and export

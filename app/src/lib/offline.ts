@@ -3,7 +3,7 @@ import { db, type Area } from './db.ts';
 import { overlaps, tilesIn, type BBox } from './geo.ts';
 import { tilesAround } from './panorama.ts';
 import { loadIndex, loadRegions } from './regions.ts';
-import { download, get, network, saved } from './source.ts';
+import { download, drop, get, keep, network, saved } from './source.ts';
 
 /** OpenFreeMap's terms: at most 3,000 tiles and 50 MB per download, four requests at a time. */
 export const MAX_MAP_TILES = 3000;
@@ -111,7 +111,7 @@ export async function saveArea(
 						}
 						if (n.startsWith('map/')) mapBytes += bytes.byteLength;
 						if (mapBytes > MAX_MAP_BYTES) throw new Error('This box is over the 50 MB map limit. Save a smaller one.');
-						await store.put('files', bytes, n);
+						await keep(n, bytes);
 					}
 					area.size += bytes.byteLength;
 					onProgress({ done: ++done, total: names.length, bytes: area.size, stage: 'saving' });
@@ -153,9 +153,7 @@ async function dropUnused(keys: string[], except?: Area) {
 	const store = await db;
 	const used = new Set(except?.keys);
 	for (const a of await store.getAll('areas')) if (a.id !== except?.id) for (const k of a.keys) used.add(k);
-	const tx = store.transaction('files', 'readwrite');
-	for (const k of keys) if (!used.has(k)) void tx.store.delete(k);
-	await tx.done;
+	await drop(keys.filter((k) => !used.has(k)));
 }
 
 export async function removeArea(area: Area) {

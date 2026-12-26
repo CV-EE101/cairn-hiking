@@ -3,6 +3,7 @@
  * fetched from its service second, so the map code never needs to know whether
  * there is signal. Names look like terrain/12/2176/1443 or data/tyrol/index.json.gz.
  */
+import type { StyleSpecification } from 'maplibre-gl';
 import { PMTiles } from 'pmtiles';
 import { services } from './config.ts';
 import { db } from './db.ts';
@@ -29,6 +30,23 @@ const planetUrl = () =>
 			throw e;
 		}));
 
+/** Ask for the first files at once, so that they do not wait for each other. */
+let style: Promise<StyleSpecification> | undefined;
+export const baseStyle = () =>
+	(style ??= getJson<StyleSpecification>('base/style.json')
+		.then((s) => {
+			if (!s) throw new Error('The base map did not load');
+			return s;
+		})
+		.catch((e) => {
+			style = undefined;
+			throw e;
+		}));
+export function warm() {
+	void planetUrl().catch(() => {});
+	void baseStyle().catch(() => {});
+}
+
 async function address(name: string): Promise<string> {
 	const [kind, ...rest] = name.split('/');
 	const fill = (url: string) => url.replace('{z}', rest[0]).replace('{x}', rest[1]).replace('{y}', rest[2]);
@@ -52,8 +70,23 @@ async function address(name: string): Promise<string> {
 	}
 }
 
+/** Names of the files saved on this device, so that a file that is not saved costs no lookup. */
+let names: Promise<Set<string>> | undefined;
+const kept = () => (names ??= db.then((d) => d.getAllKeys('files')).then((k) => new Set(k)));
+
 export async function saved(name: string): Promise<ArrayBuffer | undefined> {
-	return (await db).get('files', name);
+	return (await kept()).has(name) ? (await db).get('files', name) : undefined;
+}
+export async function keep(name: string, bytes: ArrayBuffer) {
+	await (await db).put('files', bytes, name);
+	(await kept()).add(name);
+}
+export async function drop(gone: string[]) {
+	const tx = (await db).transaction('files', 'readwrite');
+	for (const name of gone) void tx.store.delete(name);
+	await tx.done;
+	const all = await kept();
+	for (const name of gone) all.delete(name);
 }
 
 /** Fetch from the network only. null means the service has no such file. */
@@ -96,10 +129,18 @@ export async function get(name: string, signal?: AbortSignal): Promise<ArrayBuff
 			/* fall through to the saved copy */
 		}
 	}
-	const local = await saved(name);
 	// A saved empty file means the service had nothing here.
-	if (local) return local.byteLength ? local : null;
-	return download(name, signal);
+	const open = (b: ArrayBuffer) => (b.byteLength ? b : null);
+	const local = await saved(name);
+	if (local) return open(local);
+	try {
+		return await download(name, signal);
+	} catch (e) {
+		// Another tab may have saved it since this one opened.
+		const late = signal?.aborted ? undefined : await (await db).get('files', name);
+		if (late) return open(late);
+		throw e;
+	}
 }
 
 export async function getJson<T>(name: string): Promise<T | null> {

@@ -1,7 +1,7 @@
 import type { ExpressionSpecification, LayerSpecification, StyleSpecification } from 'maplibre-gl';
-import { BASE_MAX, GRADES, TERRAIN_MAX, TRAILS_MAX } from './config.ts';
+import { BASE_MAX, GRADES, LOOK_ZOOM, RELIEF_ZOOM, TERRAIN_MAX, TRAILS_MAX, TRAILS_MIN } from './config.ts';
 import type { Region } from './regions.ts';
-import { getJson } from './source.ts';
+import { baseStyle } from './source.ts';
 
 export type Look = {
 	satellite: boolean;
@@ -27,11 +27,54 @@ const gradeColor = [
 	GRADES[0].color
 ] as unknown as ExpressionSpecification;
 
+/** The layers each region's trails are drawn with, and which features each one takes. Picked areas and filters add to these. */
+export const TRAIL_LAYERS: Record<string, ExpressionSpecification | null> = {
+	routes: null,
+	// Town pavements only appear up close.
+	paths: ['all', ['!=', ['get', 'k'], 'track'], ['any', ['>', ['get', 'g'], 0], ['==', ['get', 'k'], 'path'], ['>=', ['zoom'], 14.5]]],
+	tracks: ['==', ['get', 'k'], 'track'],
+	'route-names': null,
+	pois: ['any', ['==', ['get', 'k'], 'hut'], ['>=', ['zoom'], 13]],
+	'poi-names': ['any', ['==', ['get', 'k'], 'hut'], ['>=', ['zoom'], 15]]
+};
+
+/** Lines and points drawn by the app itself. An empty source still costs time on every frame, so these stay hidden until used. */
+export const DRAWN = {
+	picked: ['picked'],
+	selected: ['selected-casing', 'selected', 'waypoints'],
+	draft: ['draft-casing', 'draft', 'draft-points'],
+	track: ['track-casing', 'track'],
+	dot: ['dot']
+};
+
+/**
+ * The base style draws tunnels and bridges as 40 extra layers of their own. On a hiking map a bridge can look
+ * like the road it carries, and one dashed layer is enough for tunnels.
+ */
+export function slim(layers: LayerSpecification[]): LayerSpecification[] {
+	const open = JSON.stringify(['match', ['get', 'brunnel'], ['bridge', 'tunnel'], false, true]);
+	const roads = JSON.stringify(layers);
+	const first = layers.find((l) => l.id.startsWith('tunnel_'));
+	if (!roads.includes(open) || !first || !('source' in first)) return layers; // the base style has changed: use it as it is
+	const tunnels: LayerSpecification = {
+		id: 'tunnels',
+		type: 'line',
+		source: first.source as string,
+		'source-layer': 'transportation',
+		minzoom: 9,
+		filter: ['all', ['==', ['get', 'brunnel'], 'tunnel'], ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'rail'], true, false]],
+		paint: { 'line-color': '#b5aea3', 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 0.6, 14, 3], 'line-dasharray': [2, 1.5] }
+	};
+	return (JSON.parse(roads.replaceAll(open, JSON.stringify(['!=', ['get', 'brunnel'], 'tunnel']))) as LayerSpecification[]).flatMap((l) =>
+		l.id === first.id ? tunnels : /^(tunnel|bridge)_/.test(l.id) ? [] : l
+	);
+}
+
 const OSM = '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>';
 const HORN = '<a href="https://mapterhorn.com/attribution">© Mapterhorn</a>';
 
-export async function buildStyle(regions: Region[], demUrl: string, contourUrl: string): Promise<StyleSpecification> {
-	const base = await getJson<StyleSpecification>('base/style.json');
+export async function buildStyle(regions: Region[]): Promise<StyleSpecification> {
+	const base = await baseStyle();
 	if (!base) throw new Error('The base map style could not be loaded.');
 	const sprite = new URL(base.sprite as string).pathname.slice(1);
 	const mapSource = Object.entries(base.sources).find(([, s]) => s.type === 'vector')![0];
@@ -45,10 +88,10 @@ export async function buildStyle(regions: Region[], demUrl: string, contourUrl: 
 			attribution: `<a href="https://openfreemap.org">OpenFreeMap</a> <a href="https://www.openmaptiles.org/">© OpenMapTiles</a> ${OSM}`
 		},
 		imagery: { type: 'raster', tiles: ['cairn://imagery/{z}/{x}/{y}'], tileSize: 512, maxzoom: 17, attribution: HORN },
-		dem: { type: 'raster-dem', tiles: [demUrl], tileSize: 512, maxzoom: TERRAIN_MAX, encoding: 'terrarium', attribution: HORN },
-		relief: { type: 'raster-dem', tiles: [demUrl], tileSize: 512, maxzoom: TERRAIN_MAX, encoding: 'terrarium' },
-		contours: { type: 'vector', tiles: [contourUrl], maxzoom: 15 },
-		slope: { type: 'raster', tiles: ['cairn://slope/{z}/{x}/{y}'], tileSize: 512, minzoom: 9, maxzoom: TERRAIN_MAX },
+		dem: { type: 'raster-dem', tiles: ['cairn://terrain/{z}/{x}/{y}'], tileSize: 512, maxzoom: TERRAIN_MAX, encoding: 'terrarium', attribution: HORN },
+		relief: { type: 'raster-dem', tiles: ['cairn://terrain/{z}/{x}/{y}'], tileSize: 512, maxzoom: TERRAIN_MAX, encoding: 'terrarium' },
+		contours: { type: 'vector', tiles: ['ground://contours/{z}/{x}/{y}'], maxzoom: 15 },
+		slope: { type: 'raster', tiles: ['ground://slope/{z}/{x}/{y}'], tileSize: 512, minzoom: 9, maxzoom: TERRAIN_MAX },
 		signed: {
 			type: 'raster',
 			tiles: ['cairn://signed/{z}/{x}/{y}'],
@@ -56,14 +99,12 @@ export async function buildStyle(regions: Region[], demUrl: string, contourUrl: 
 			maxzoom: 17,
 			attribution: '<a href="https://hiking.waymarkedtrails.org">Waymarked Trails</a>'
 		},
-		selected: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
-		draft: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
-		track: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
-		dot: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }
+		...Object.fromEntries(Object.keys(DRAWN).map((id) => [id, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }]))
 	};
 
-	const labels = base.layers.filter((l) => l.type === 'symbol');
-	const ground = base.layers.filter((l) => l.type !== 'symbol' && l.type !== 'fill-extrusion' && l.type !== 'raster');
+	const layers = slim(base.layers);
+	const labels = layers.filter((l) => l.type === 'symbol');
+	const ground = layers.filter((l) => l.type !== 'symbol' && l.type !== 'fill-extrusion' && l.type !== 'raster');
 	const font = ['Noto Sans Regular'];
 	const bold = ['Noto Sans Bold'];
 	const line = (id: string, source: string, color: string, width: number, extra = {}): LayerSpecification[] => [
@@ -72,7 +113,7 @@ export async function buildStyle(regions: Region[], demUrl: string, contourUrl: 
 			type: 'line',
 			source,
 			filter: ['==', ['geometry-type'], 'LineString'],
-			layout: { 'line-join': 'round', 'line-cap': 'round' },
+			layout: { 'line-join': 'round', 'line-cap': 'round', ...vis(false) },
 			paint: { 'line-color': '#fff', 'line-width': width + 4, 'line-opacity': 0.9 }
 		},
 		{
@@ -80,7 +121,7 @@ export async function buildStyle(regions: Region[], demUrl: string, contourUrl: 
 			type: 'line',
 			source,
 			filter: ['==', ['geometry-type'], 'LineString'],
-			layout: { 'line-join': 'round', 'line-cap': 'round' },
+			layout: { 'line-join': 'round', 'line-cap': 'round', ...vis(false) },
 			paint: { 'line-color': color, 'line-width': width, ...extra }
 		}
 	];
@@ -92,7 +133,7 @@ export async function buildStyle(regions: Region[], demUrl: string, contourUrl: 
 		sources[source] = {
 			type: 'vector',
 			tiles: [`cairn://trails/${r.id}/{z}/{x}/{y}`],
-			minzoom: 6,
+			minzoom: TRAILS_MIN,
 			maxzoom: TRAILS_MAX,
 			bounds: r.bbox,
 			attribution: OSM
@@ -104,11 +145,12 @@ export async function buildStyle(regions: Region[], demUrl: string, contourUrl: 
 				type: 'line',
 				...from,
 				'source-layer': 'routes',
+				minzoom: LOOK_ZOOM,
 				layout: { 'line-join': 'round', 'line-cap': 'round' },
 				paint: {
 					'line-color': '#e8590c',
-					'line-opacity': ['interpolate', ['linear'], ['zoom'], 7, 0.45, 11, 0.6, 14, 0.35],
-					'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 7, 1, 11, 3, 14, 9]
+					'line-opacity': ['interpolate', ['linear'], ['zoom'], 7, 0.8, 11, 0.6, 14, 0.35],
+					'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 7, 1.4, 11, 3, 14, 9]
 				}
 			},
 			{
@@ -117,8 +159,6 @@ export async function buildStyle(regions: Region[], demUrl: string, contourUrl: 
 				...from,
 				'source-layer': 'paths',
 				minzoom: 11,
-				// Town pavements only appear up close.
-				filter: ['all', ['!=', ['get', 'k'], 'track'], ['any', ['>', ['get', 'g'], 0], ['==', ['get', 'k'], 'path'], ['>=', ['zoom'], 14.5]]],
 				paint: {
 					'line-color': ['case', ['==', ['get', 'x'], 1], '#9ca3af', gradeColor],
 					'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.6, 14, 2, 17, 4],
@@ -131,7 +171,6 @@ export async function buildStyle(regions: Region[], demUrl: string, contourUrl: 
 				...from,
 				'source-layer': 'paths',
 				minzoom: 12,
-				filter: ['==', ['get', 'k'], 'track'],
 				paint: { 'line-color': '#8b6b3d', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 0.5, 16, 2.5] }
 			}
 		);
@@ -157,7 +196,6 @@ export async function buildStyle(regions: Region[], demUrl: string, contourUrl: 
 				...from,
 				'source-layer': 'pois',
 				minzoom: 9,
-				filter: ['any', ['==', ['get', 'k'], 'hut'], ['>=', ['zoom'], 13]],
 				paint: {
 					'circle-color': [
 						'match',
@@ -183,7 +221,6 @@ export async function buildStyle(regions: Region[], demUrl: string, contourUrl: 
 				...from,
 				'source-layer': 'pois',
 				minzoom: 12,
-				filter: ['any', ['==', ['get', 'k'], 'hut'], ['>=', ['zoom'], 15]],
 				layout: {
 					'text-field': ['get', 'name'],
 					'text-font': font,
@@ -210,6 +247,7 @@ export async function buildStyle(regions: Region[], demUrl: string, contourUrl: 
 				id: 'hillshade',
 				type: 'hillshade',
 				source: 'relief',
+				minzoom: RELIEF_ZOOM,
 				layout: vis(true),
 				paint: { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': '#3b4a5a' }
 			},
@@ -226,6 +264,19 @@ export async function buildStyle(regions: Region[], demUrl: string, contourUrl: 
 					'line-width': ['match', ['get', 'level'], 1, 1.1, 0.5]
 				}
 			},
+			{ id: 'signed', type: 'raster', source: 'signed', minzoom: LOOK_ZOOM, paint: { 'raster-opacity': 0.75 } },
+			...trails,
+			{
+				id: 'picked',
+				type: 'line',
+				source: 'picked',
+				layout: vis(false),
+				paint: { 'line-color': '#1f3d2f', 'line-width': 2, 'line-opacity': 0.7, 'line-dasharray': [3, 2] }
+			},
+			...line('selected', 'selected', '#d6006c', 4.5),
+			...line('draft', 'draft', '#6d28d9', 4.5),
+			...line('track', 'track', '#0369a1', 4),
+			// Every label sits above every line. A label between two lines makes the 3D view paint its ground twice.
 			{
 				id: 'contour-labels',
 				type: 'symbol',
@@ -236,17 +287,13 @@ export async function buildStyle(regions: Region[], demUrl: string, contourUrl: 
 				layout: { 'symbol-placement': 'line', 'text-field': ['get', 'ele'], 'text-font': font, 'text-size': 10 },
 				paint: { 'text-color': '#6b4a2b', 'text-halo-color': '#fff', 'text-halo-width': 1.2 }
 			},
-			{ id: 'signed', type: 'raster', source: 'signed', paint: { 'raster-opacity': 0.75 } },
-			...trails,
-			...line('selected', 'selected', '#d6006c', 4.5),
-			...line('draft', 'draft', '#6d28d9', 4.5),
-			...line('track', 'track', '#0369a1', 4),
 			...labels,
 			...marks,
 			{
 				id: 'draft-points',
 				type: 'circle',
 				source: 'draft',
+				layout: vis(false),
 				filter: ['==', ['geometry-type'], 'Point'],
 				paint: { 'circle-radius': 6, 'circle-color': '#fff', 'circle-stroke-color': '#6d28d9', 'circle-stroke-width': 3 }
 			},
@@ -254,6 +301,7 @@ export async function buildStyle(regions: Region[], demUrl: string, contourUrl: 
 				id: 'waypoints',
 				type: 'circle',
 				source: 'selected',
+				layout: vis(false),
 				filter: ['==', ['geometry-type'], 'Point'],
 				paint: { 'circle-radius': 5, 'circle-color': '#d6006c', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 }
 			},
@@ -261,6 +309,7 @@ export async function buildStyle(regions: Region[], demUrl: string, contourUrl: 
 				id: 'dot',
 				type: 'circle',
 				source: 'dot',
+				layout: vis(false),
 				paint: { 'circle-radius': 7, 'circle-color': '#d6006c', 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 }
 			}
 		] as LayerSpecification[]

@@ -53,12 +53,12 @@ function filesFor(map: MapLibre, f: Flight, p: Profile): string[] {
 	const shown = new Set(style.layers.filter((l) => l.layout?.visibility !== 'none' && 'source' in l).map((l) => (l as { source: string }).source));
 	const sources = Object.entries(style.sources).flatMap(([id, s]) => {
 		const url = (s as { tiles?: string[] }).tiles?.[0];
-		if (!shown.has(id) || !url?.startsWith('cairn://') || id === 'slope') return [];
+		if (!shown.has(id) || !url?.startsWith('cairn://')) return [];
 		const v = s as { tileSize?: number; minzoom?: number; maxzoom?: number };
-		return [{ url: url.slice('cairn://'.length), tileSize: v.tileSize ?? 512, minzoom: v.minzoom ?? 0, maxzoom: v.maxzoom ?? 22 }];
+		return [{ from: map.getSource(id), url: url.slice('cairn://'.length), tileSize: v.tileSize ?? 512, minzoom: v.minzoom ?? 0, maxzoom: v.maxzoom ?? 22 }];
 	});
 	// Heights feed the 3D ground, the shading, the contour lines and the slope colours.
-	const ground = { url: 'terrain/{z}/{x}/{y}', tileSize: 512, minzoom: 0, maxzoom: TERRAIN_MAX };
+	const ground = { from: undefined, url: 'terrain/{z}/{x}/{y}', tileSize: 512, minzoom: 0, maxzoom: TERRAIN_MAX };
 	const names = new Set<string>();
 	const back = { center: map.getCenter(), zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing() };
 	const every = Math.max(1, Math.floor(1 / STEP));
@@ -67,6 +67,7 @@ function filesFor(map: MapLibre, f: Flight, p: Profile): string[] {
 		map.jumpTo(camera(f, p, Math.min(k, f.poses.length - 1)), { planning: true });
 		for (const s of [...sources, ground])
 			for (const t of map.coveringTiles({ tileSize: s.tileSize, minzoom: s.minzoom, maxzoom: s.maxzoom, roundZoom: s.tileSize === 256 })) {
+				if (s.from?.hasTile?.(t) === false) continue;
 				const { z, x, y } = t.canonical;
 				const add = (x: number, y: number) => names.add(s.url.replace('{z}', `${z}`).replace('{x}', `${x}`).replace('{y}', `${y}`));
 				add(x, y);

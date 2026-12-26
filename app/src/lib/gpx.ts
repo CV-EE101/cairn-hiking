@@ -6,12 +6,15 @@ import { measure } from './terrain.ts';
 
 const esc = (s: string) => s.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export function toGpx(t: Pick<Trail, 'name' | 'parts' | 'waypoints' | 'source'>): string {
+export function toGpx(t: Pick<Trail, 'name' | 'parts' | 'waypoints' | 'source' | 'by'>): string {
+	const credit = t.by
+		? `<author><name>${esc(t.by)}</name></author>`
+		: '<copyright author="OpenStreetMap contributors"><license>https://www.openstreetmap.org/copyright</license></copyright>';
 	const pt = (tag: string, p: Pt, inner = '') =>
 		`<${tag} lat="${p[1].toFixed(6)}" lon="${p[0].toFixed(6)}">${p[2] === undefined ? '' : `<ele>${p[2].toFixed(1)}</ele>`}${inner}</${tag}>`;
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="${APP_NAME}" xmlns="http://www.topografix.com/GPX/1/1">
-<metadata><name>${esc(t.name)}</name>${t.source ? `<copyright author="OpenStreetMap contributors"><license>https://www.openstreetmap.org/copyright</license></copyright><link href="${esc(t.source)}"/>` : ''}</metadata>
+<metadata><name>${esc(t.name)}</name>${t.source ? `${credit}<link href="${esc(t.source)}"/>` : ''}</metadata>
 ${(t.waypoints ?? []).map((w) => pt('wpt', w.at, `<name>${esc(w.name)}</name>`)).join('\n')}
 <trk><name>${esc(t.name)}</name>
 ${t.parts.map((l) => `<trkseg>\n${l.map((p) => pt('trkpt', p)).join('\n')}\n</trkseg>`).join('\n')}

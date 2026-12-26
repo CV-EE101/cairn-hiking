@@ -2,10 +2,10 @@
 	import * as maplibregl from 'maplibre-gl';
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import { onMount } from 'svelte';
-	import { saveSetting, setting } from '../db.ts';
+	import { setting } from '../db.ts';
 	import type { Pt } from '../geo.ts';
-	import { setupProtocols } from '../protocol.ts';
-	import { app, type Choice } from '../state.svelte.ts';
+	import { setupProtocols, signedTiles } from '../protocol.ts';
+	import { app, TILT, type Choice } from '../state.svelte.ts';
 	import { buildStyle } from '../style.ts';
 
 	let box: HTMLDivElement;
@@ -16,14 +16,16 @@
 	onMount(() => {
 		let map: maplibregl.Map | undefined;
 		(async () => {
-			const urls = setupProtocols(app.regions);
-			const view = await setting('view', { center: [11.35, 46.75] as [number, number], zoom: 7.4, bearing: 0 });
-			const style = await buildStyle(app.regions, urls.dem, urls.contours);
+			setupProtocols(app.regions, () => app.picks);
+			const [view, style] = await Promise.all([setting('view', { center: [11.39, 47.27] as [number, number], zoom: 10, bearing: 0 }), buildStyle(app.regions)]);
 			map = new maplibregl.Map({
 				container: box,
 				style,
 				...view,
+				pitch: app.look.three ? TILT : 0,
 				maxPitch: 80,
+				// Three pixels per point is more than anyone can see, and takes twice as long to draw as two.
+				...(devicePixelRatio > 2 && { pixelRatio: 2 }),
 				attributionControl: false
 			});
 			map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
@@ -31,14 +33,24 @@
 			map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
 			// Ready as soon as layers exist; tiles keep arriving while the panel is already usable.
 			map.once('style.load', () => {
+				(map!.getSource('signed') as maplibregl.RasterTileSource).hasTile = signedTiles(app.regions, () => app.picks);
 				app.map = map!;
-				app.applyLook();
+				app.sift();
+				app.rest();
 				onready();
 			});
+			// Regions switch on as they come into view. The list, the 3D ground and the saved position wait until the map stops.
+			let checked = 0;
+			map.on('move', (e) => {
+				if ('planning' in e || performance.now() - checked < 250) return;
+				checked = performance.now();
+				app.arrange();
+			});
+			let stopped: ReturnType<typeof setTimeout>;
 			map.on('moveend', (e) => {
 				if ('planning' in e) return;
-				const c = map!.getCenter();
-				void saveSetting('view', { center: [c.lng, c.lat], zoom: map!.getZoom(), bearing: map!.getBearing() });
+				clearTimeout(stopped);
+				stopped = setTimeout(() => app.rest(), 100);
 			});
 			const layers = app.regions.map((r) => `routes-${r.id}`);
 			map.on('click', (e) => {
@@ -57,9 +69,16 @@
 				void app.tap(p, [...found.values()], metres);
 			});
 			map.on('contextmenu', (e) => (app.viewer = [e.lngLat.lng, e.lngLat.lat]));
+			let looking = false;
 			map.on('mousemove', (e) => {
-				const over = layers.length && map!.queryRenderedFeatures(e.point, { layers }).length;
-				map!.getCanvas().style.cursor = app.onTap ? 'crosshair' : over ? 'pointer' : '';
+				if (looking || map!.isMoving()) return;
+				looking = true;
+				requestAnimationFrame(() => {
+					looking = false;
+					if (map!.isMoving()) return;
+					const over = !app.onTap && layers.length && map!.queryRenderedFeatures(e.point, { layers }).length;
+					map!.getCanvas().style.cursor = app.onTap ? 'crosshair' : over ? 'pointer' : '';
+				});
 			});
 		})().catch((e) => (failed = (e as Error).message));
 		return () => map?.remove();

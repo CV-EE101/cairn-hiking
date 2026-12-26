@@ -46,6 +46,7 @@
 			if (!app.look.three) app.setLook({ three: true });
 			map.stop();
 			const f = plan(run);
+			app.ground(f.zoom);
 			loaded = 0;
 			await prepare(map, f, run, mine.signal, (v) => (loaded = v));
 			loaded = null;
@@ -143,7 +144,7 @@
 	{#if t.kind === 'route'}
 		<p class="note">
 			{#if !t.grade}
-				Nobody has graded this trail in OpenStreetMap yet, so check its difficulty elsewhere.
+				Nobody has graded this trail{t.by ? '' : ' in OpenStreetMap'} yet, so check its difficulty elsewhere.
 			{:else if (t.graded ?? 1) < 0.9}
 				Graded by its hardest marked section. Only {Math.round((t.graded ?? 0) * 100)}% of the trail has a grade, so expect surprises.
 			{:else}
@@ -156,8 +157,8 @@
 		{/if}
 		{#if t.notes}<p>{t.notes}</p>{/if}
 		<p class="note">
-			{#if t.edited}Last edited in OpenStreetMap on {t.edited}. {/if}
-			{#if t.source}<a href={t.source} target="_blank" rel="noopener">Map data</a>{/if}
+			{#if t.edited}Last edited {t.by ? `by ${t.by}` : 'in OpenStreetMap'} on {t.edited}. {/if}
+			{#if t.source}<a href={t.source} target="_blank" rel="noopener">Map data{t.by ? ` from ${t.by}` : ''}</a>{/if}
 			{#if t.website && /^https?:/.test(t.website)}· <a href={t.website} target="_blank" rel="noopener">Website</a>{/if}
 		</p>
 	{/if}
