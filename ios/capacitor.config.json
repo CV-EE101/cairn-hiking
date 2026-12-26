@@ -1,0 +1,6 @@
+{
+	"appId": "org.cairnhiking.app",
+	"appName": "Cairn",
+	"webDir": "../app/build",
+	"ios": { "contentInset": "never" }
+}

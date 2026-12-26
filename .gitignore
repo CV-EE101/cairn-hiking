@@ -1,0 +1,15 @@
+node_modules/
+.svelte-kit/
+build/
+.wrangler/
+data/cache/
+data/out/
+data/.venv/
+__pycache__/
+test-results/
+.env*
+.dev.vars
+# Personal planning notes, kept off the public repo
+Free hiking app build plan/
+.claude/
+ios/ios/

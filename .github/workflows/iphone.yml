@@ -1,0 +1,58 @@
+name: Build the iPhone app
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  ipa:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      # The published site's address, for example https://cairn-hiking.example.workers.dev
+      SITE_URL: ${{ vars.SITE_URL }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Build the website for the app
+        working-directory: app
+        run: |
+          test -n "$SITE_URL" || { echo "::error::Set the SITE_URL repository variable first"; exit 1; }
+          npm ci
+          VITE_DATA_URL="${SITE_URL%/}/data" npm run build
+      - name: Wrap it with Capacitor
+        working-directory: ios
+        run: |
+          npm ci
+          npx cap add ios
+          PLIST=ios/App/App/Info.plist
+          VERSION="${GITHUB_REF_NAME#v}"
+          [[ "$GITHUB_REF_TYPE" == tag ]] || VERSION=0.0.1
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          plutil -replace NSLocationWhenInUseUsageDescription -string "Shows where you are on the map and records your hike." "$PLIST"
+          plutil -replace CFBundleShortVersionString -string "$VERSION" "$PLIST"
+          plutil -replace CFBundleVersion -string "$GITHUB_RUN_NUMBER" "$PLIST"
+          sips -z 1024 1024 ../app/static/icon-512.png --out ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png
+      - name: Build an unsigned IPA
+        working-directory: ios
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphoneos \
+            -destination generic/platform=iOS -derivedDataPath out CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          mkdir Payload
+          cp -R out/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qry Cairn.ipa Payload
+          node source.mjs Cairn.ipa "$VERSION" "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Cairn
+          path: ios/Cairn.ipa
+      - name: Attach to the release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            ios/Cairn.ipa
+            ios/source.json

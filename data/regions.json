@@ -1,0 +1,8 @@
+[
+  {
+    "id": "tyrol",
+    "name": "Tyrol, South Tyrol and Trentino",
+    "outline": "regions/tyrol.geojson",
+    "extracts": ["europe/austria/tirol", "europe/italy/trentino_alto_adige"]
+  }
+]

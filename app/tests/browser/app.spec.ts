@@ -1,0 +1,149 @@
+import { expect, test, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+
+/** These run against real services and the built Tyrol region. */
+async function open(page: Page, center: [number, number] = [11.38, 47.29], zoom = 12, path = '/') {
+	await page.addInitScript(([c, z]) => {
+		if (sessionStorage.getItem('seeded')) return;
+		sessionStorage.setItem('seeded', '1');
+		const r = indexedDB.open('cairn', 1);
+		r.onupgradeneeded = () => {
+			const d = r.result;
+			for (const [n, o] of [['files'], ['trails', { keyPath: 'key' }], ['lists', { keyPath: 'id' }], ['areas', { keyPath: 'id' }], ['live', { autoIncrement: true }], ['settings']] as [string, IDBObjectStoreParameters?][]) d.createObjectStore(n, o);
+		};
+		r.onsuccess = () => {
+			r.result.transaction('settings', 'readwrite').objectStore('settings').put({ center: c, zoom: z, bearing: 0 }, 'view');
+			r.result.close();
+		};
+	}, [center, zoom] as const);
+	await page.goto(path);
+	await expect(page.locator('.tools')).toBeVisible({ timeout: 30_000 });
+}
+const tab = (page: Page, name: string) => page.locator('nav').getByRole('button', { name }).click();
+
+test('find a hike with filters and save it to a list', async ({ page }) => {
+	await open(page);
+	await expect(page.getByRole('heading', { name: /trails in view/ })).toBeVisible();
+	const count = async () => +(await page.locator('.head h2').innerText()).replace(/\D/g, '');
+	await expect.poll(count).toBeGreaterThan(5);
+	const before = await count();
+	await page.getByRole('button', { name: 'Filters' }).click();
+	await page.getByLabel('Passes a hut').check();
+	await page.getByLabel('Hardest grade').selectOption('2');
+	await expect.poll(count).toBeLessThan(before);
+	const first = page.locator('section .list button').first();
+	const name = await first.locator('strong').innerText();
+	await first.click();
+	await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+	await expect(page.locator('figure svg polyline')).toBeVisible({ timeout: 15_000 });
+	await page.getByRole('button', { name: '♡ Save' }).click();
+	await page.getByLabel('Want to hike').check();
+	await expect(page.getByRole('button', { name: '♥ Saved' })).toBeVisible();
+	await page.reload();
+	await tab(page, 'Saved');
+	await expect(page.locator('details', { hasText: 'Want to hike' }).getByText(name)).toBeVisible();
+});
+
+test('draw a route, export it, and import it back', async ({ page }) => {
+	await open(page, [11.38, 47.305], 14);
+	await tab(page, 'Draw');
+	await page.mouse.click(700, 350);
+	await page.mouse.click(1000, 250);
+	await expect(page.getByText('Walking time')).toBeVisible({ timeout: 20_000 });
+	await expect(page.locator('figure svg polyline')).toBeVisible({ timeout: 15_000 });
+	await page.getByLabel('Route name').fill('Test ridge & back');
+	await page.getByRole('button', { name: 'Save route' }).click();
+	await expect(page.getByRole('heading', { name: 'Test ridge & back' })).toBeVisible();
+	const distance = await page.locator('dd').first().innerText();
+	await expect(page.locator('figure svg polyline')).toBeVisible();
+	const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export GPX' }).click()]);
+	const path = (await file.path())!;
+	const gpx = readFileSync(path, 'utf8');
+	expect(gpx).toContain('xmlns="http://www.topografix.com/GPX/1/1"');
+	expect(gpx.match(/<trkpt /g)!.length).toBeGreaterThan(10);
+	expect(gpx).toContain('<ele>');
+	await tab(page, 'Draw');
+	await page.locator('input[type=file]').setInputFiles({ name: 'back.gpx', mimeType: 'application/gpx+xml', buffer: Buffer.from(gpx) });
+	await expect(page.getByText('Imported', { exact: true })).toBeVisible({ timeout: 15_000 });
+	const km = (s: string) => parseFloat(s) * (s.includes('km') ? 1000 : 1);
+	expect(Math.abs(km(await page.locator('dd').first().innerText()) - km(distance))).toBeLessThan(km(distance) * 0.03 + 60);
+});
+
+test('a saved area works with the network off', async ({ page, context }) => {
+	test.setTimeout(240_000);
+	await open(page, [11.33, 47.1], 13.4);
+	await page.evaluate(() => navigator.serviceWorker.ready);
+	await tab(page, 'Offline');
+	await page.getByLabel('Area name').fill('Test area');
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByText('✓ Ready offline')).toBeVisible({ timeout: 200_000 });
+	await context.setOffline(true);
+	await page.reload();
+	await expect(page.locator('.tools')).toBeVisible({ timeout: 30_000 });
+	await expect(page.getByText('No signal. Saved areas still work.')).toBeVisible();
+	const row = page.locator('section .list button').first();
+	await row.click();
+	await expect(page.locator('figure svg polyline')).toBeVisible({ timeout: 15_000 });
+	// Drawing uses the saved path network
+	await tab(page, 'Draw');
+	await page.waitForTimeout(1500);
+	await page.mouse.click(760, 330);
+	await page.mouse.click(900, 480);
+	await expect(page.getByText('routed from the saved path network')).toBeVisible({ timeout: 20_000 });
+	// The line itself must reach the map.
+	await page.waitForTimeout(1500);
+	const shot = await page.screenshot({ path: 'test-results/offline.png' });
+	const purple = await page.evaluate(async (b64) => {
+		const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+		const g = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d')!;
+		g.drawImage(bmp, 0, 0);
+		const d = g.getImageData(420, 0, bmp.width - 420, bmp.height).data;
+		let n = 0;
+		for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - 109) < 12 && Math.abs(d[i + 1] - 40) < 12 && Math.abs(d[i + 2] - 217) < 12) n++;
+		return n;
+	}, shot.toString('base64'));
+	expect(purple).toBeGreaterThan(400);
+	// The skyline too
+	await page.getByRole('button', { name: 'Peaks' }).click();
+	await expect(page.getByText(/named peaks in sight/)).toBeVisible({ timeout: 40_000 });
+	await page.screenshot({ path: 'test-results/offline-peaks.png' });
+});
+
+test('the peak viewer names the summits around the Zugspitze', async ({ page }) => {
+	await open(page, [10.9863, 47.4212], 14);
+	await page.getByRole('button', { name: 'Peaks' }).click();
+	await expect(page.getByText(/named peaks in sight/)).toBeVisible({ timeout: 60_000 });
+	const n = +/(\d+) named/.exec(await page.locator('.viewer header').innerText())![1];
+	expect(n).toBeGreaterThan(50);
+	await page.screenshot({ path: 'test-results/peaks.png' });
+});
+
+test('recording follows the GPS and survives a reload', async ({ page, context }) => {
+	await context.grantPermissions(['geolocation']);
+	await context.setGeolocation({ longitude: 11.38, latitude: 47.29, accuracy: 5 });
+	await open(page);
+	await tab(page, 'Record');
+	await page.getByRole('button', { name: 'Start recording' }).click();
+	for (let i = 1; i <= 4; i++) {
+		await page.waitForTimeout(2300);
+		await context.setGeolocation({ longitude: 11.38 + i * 0.0005, latitude: 47.29, accuracy: 5 });
+	}
+	await expect(page.locator('dd').first()).toHaveText(/1[0-9]{2} m/, { timeout: 10_000 });
+	await page.reload();
+	await expect(page.locator('.tools')).toBeVisible({ timeout: 30_000 });
+	await tab(page, 'Record');
+	await expect(page.getByRole('heading', { name: 'Recording paused' })).toBeVisible();
+	await page.getByRole('button', { name: 'Finish and save' }).click();
+	await expect(page.getByRole('heading', { name: /^Hike on/ })).toBeVisible({ timeout: 20_000 });
+});
+
+test('3D and fly-through move along the trail', async ({ page }) => {
+	await open(page, [11.38, 47.29], 12);
+	await page.locator('section .list button').nth(12).click();
+	await expect(page.locator('figure svg polyline')).toBeVisible({ timeout: 15_000 });
+	await page.getByRole('button', { name: 'Fly through' }).click();
+	await page.waitForTimeout(9000);
+	await expect(page.locator('figcaption')).toContainText('%');
+	await page.screenshot({ path: 'test-results/fly.png' });
+	await page.getByRole('button', { name: 'Stop' }).click();
+});
