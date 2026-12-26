@@ -312,11 +312,11 @@ def main(region_id):
             continue
         up = down = 0
         hi, lo, line_parts = -9999, 9999, []
-        for (s, x, y, total) in flat:
+        for part, (_, x, y, _) in zip(parts, flat):
             h = terrain.sample(x, y)
             u, d = climb(h)
             up, down, hi, lo = up + u, down + d, max(hi, h.max()), min(lo, h.min())
-            simple = LineString(np.column_stack([x, y])).simplify(0.00003)
+            simple = LineString(part).simplify(0.00002)  # from the mapped points, so switchbacks keep their corners
             c = np.array(simple.coords)
             ch = terrain.sample(c[:, 0], c[:, 1])
             line_parts.append(encode(zip(c[:, 0], c[:, 1], ch), (1e5, 1e5, 1)))

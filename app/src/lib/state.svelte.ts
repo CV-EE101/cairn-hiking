@@ -60,8 +60,10 @@ class AppState {
 
 	async show(key: string, fit = true) {
 		this.loading = 'Opening trail…';
+		const tab = this.tab;
 		try {
 			const t = await openTrail(key);
+			if (this.tab !== tab) return; // moved on to something else in the meantime
 			if (!t) return this.say('This trail could not be found.');
 			this.showTrail(t, fit);
 		} catch {

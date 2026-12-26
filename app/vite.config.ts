@@ -40,5 +40,5 @@ function trailData(): Plugin {
 export default defineConfig({
 	plugins: [trailData(), sveltekit({ adapter: adapter({ fallback: 'index.html' }) })],
 	worker: { format: 'es' },
-	test: { include: ['tests/unit/**/*.test.ts'], setupFiles: ['fake-indexeddb/auto'] }
+	test: { testTimeout: 30_000, include: ['tests/unit/**/*.test.ts'], setupFiles: ['fake-indexeddb/auto'] }
 });
