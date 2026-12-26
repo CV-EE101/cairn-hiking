@@ -2,6 +2,9 @@ name: Build trail regions
 on:
   schedule:
     - cron: "17 3 * * 4"
+  push:
+    branches: [main]
+    paths: ["data/**", "!data/status.txt"]
   workflow_dispatch:
     inputs:
       region:

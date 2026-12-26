@@ -252,6 +252,7 @@ def main(region_id):
     shapely.prepare(area)
     out = OUT / region_id
     out.mkdir(parents=True, exist_ok=True)
+    CACHE.mkdir(exist_ok=True)
 
     files = []
     for e in region["extracts"]:
