@@ -4,8 +4,9 @@ import { GROUND_ZOOM, LOOK_ZOOM, TRAILS_MIN } from './config.ts';
 import { bounds, DEFAULT_PACE, overlaps, type BBox, type Pace, type Pt } from './geo.ts';
 import { any, edges, includes, nearby, NOWHERE, reaches, type Picks } from './picks.ts';
 import { prepare } from './programs.ts';
-import { loadRegions, openTrail, signedNear, type Region } from './regions.ts';
-import { DEFAULT_LOOK, DRAWN, GROUND, TRAIL_LAYERS, trailStyle, type Look } from './style.ts';
+import { allHikes, localDate, type Hike, type Report } from './log.ts';
+import { loadIndex, loadRegions, openTrail, signedNear, type Region } from './regions.ts';
+import { DEFAULT_LOOK, DRAWN, GROUND, TRAIL_LAYERS, trailColor, trailStyle, type Look } from './style.ts';
 
 export type Tab = 'explore' | 'plan' | 'record' | 'saved' | 'offline' | 'about';
 export type Choice = { key: string; name: string; ref?: string };
@@ -37,6 +38,14 @@ class AppState {
 	lists = $state<List[]>([]);
 	own = $state.raw<Trail[]>([]);
 	areas = $state.raw<Area[]>([]);
+	/** Hikes logged by hand. Recorded ones are in `own`. */
+	log = $state.raw<Hike[]>([]);
+	reports = $state.raw<Report[]>([]);
+	hikes = $derived(allHikes(this.log, this.own));
+	/** Trails that are in the log, were followed to the end, or are on the Done list. */
+	done = $derived(new Set([...this.log.map((h) => h.key), ...this.own.flatMap((t) => t.followed ?? []), ...(this.lists.find((l) => l.id === 'done')?.items ?? [])]));
+	/** The spot the pin marks. The name is set when it is a hut, a spring or something else with one. */
+	pin = $state.raw<{ at: Pt; name?: string } | null>(null);
 	viewer = $state.raw<Pt | null>(null);
 	here = $state.raw<{ at: Pt; acc: number } | null>(null);
 	/** Set by the tab that wants map taps for itself, such as the route planner. */
@@ -48,7 +57,9 @@ class AppState {
 		addEventListener('online', () => (this.online = true));
 		addEventListener('offline', () => (this.online = false));
 		const regions = loadRegions();
-		const [look, pace, picks] = await Promise.all([setting('look', {}), setting('pace', { ...DEFAULT_PACE }), setting('picks', NOWHERE), this.refresh()]);
+		const [look, pace, picks, log, reports] = await Promise.all([setting('look', {}), setting('pace', { ...DEFAULT_PACE }), setting('picks', NOWHERE), setting<Hike[]>('log', []), setting<Report[]>('reports', []), this.refresh()]);
+		this.log = log;
+		this.reports = reports;
 		this.look = { ...DEFAULT_LOOK, ...look };
 		this.pace = pace;
 		this.picks = picks;
@@ -169,6 +180,8 @@ class AppState {
 		Object.assign(this.look, v);
 		void saveSetting('look', this.look);
 		this.arrange();
+		if (v.paint !== undefined) this.tint();
+		if (v.been !== undefined) this.drawBeen();
 		if (lean) void this.ground().then(() => this.map?.easeTo({ pitch: this.look.three ? TILT : 0, duration: 900 }));
 	}
 
@@ -197,7 +210,7 @@ class AppState {
 	arrange() {
 		const m = this.map;
 		if (!m) return;
-		const { satellite, contours, hillshade, slope, signed } = this.look;
+		const { satellite, contours, hillshade, slope, signed, pois } = this.look;
 		const some = any(this.picks);
 		const from = (id: string, zoom: number) => m.getLayer(id)!.minzoom === zoom || m.setLayerZoomRange(id, zoom, 24);
 		this.reveal('imagery', satellite);
@@ -215,7 +228,7 @@ class AppState {
 				if (!on) continue;
 				this.plant(r);
 			}
-			for (const kind in TRAIL_LAYERS) this.reveal(`${kind}-${r.id}`, on);
+			for (const kind in TRAIL_LAYERS) this.reveal(`${kind}-${r.id}`, on && (pois || !kind.startsWith('poi')));
 			from(`routes-${r.id}`, some ? TRAILS_MIN : LOOK_ZOOM);
 		}
 	}
@@ -227,6 +240,22 @@ class AppState {
 		for (const l of lines) m.addLayer(l, 'picked');
 		for (const l of marks) m.addLayer(l, 'draft-points');
 		this.strain(r);
+		if (this.look.paint !== 'plain') void this.dye(r);
+	}
+	/** Colours the trails by what someone chose under Layers. */
+	tint() {
+		const m = this.map;
+		if (m) for (const r of this.regions) if (m.getLayer(`routes-${r.id}`)) void this.dye(r);
+	}
+	private async dye(r: Region) {
+		const { paint } = this.look;
+		const hits = paint === 'plain' ? [] : await loadIndex(r).catch(() => []);
+		if (paint !== this.look.paint) return; // chosen again in the meantime
+		const saved = new Set(this.lists.filter((l) => l.id !== 'done').flatMap((l) => l.items));
+		this.map!.setPaintProperty(`routes-${r.id}`, 'line-color', trailColor(paint, hits, this.done, saved), { validate: false });
+	}
+	drawBeen() {
+		this.draw('been', this.look.been ? this.own.filter((t) => t.kind === 'recorded').flatMap((t) => t.parts) : []);
 	}
 	/** Keeps only the trails that the picked areas and the list's filters leave over. */
 	sift() {
@@ -272,6 +301,35 @@ class AppState {
 		if (!has) await store.put('trails', plain(t));
 		await store.put('lists', next);
 		await this.refresh();
+		if (this.look.paint === 'mine') this.tint();
+	}
+
+	async logHike(t: Trail, date = localDate()) {
+		const hike: Hike = { id: crypto.randomUUID(), key: t.key, name: t.name, date, length: t.stats.length, up: t.stats.up };
+		this.log = [...this.log, hike];
+		await saveSetting('log', this.log);
+		// The Done list keeps a copy of the trail, so it opens without signal.
+		const list = this.lists.find((l) => l.id === 'done');
+		if (list && !list.items.includes(t.key)) await this.toggle(list, t);
+		else if (this.look.paint === 'mine') this.tint();
+	}
+	async removeHike(h: Hike) {
+		this.log = this.log.filter((v) => v.id !== h.id);
+		await saveSetting('log', this.log);
+		const list = this.lists.find((l) => l.id === 'done');
+		if (list?.items.includes(h.key) && !this.log.some((v) => v.key === h.key)) {
+			await (await db).put('lists', { ...plain(list), items: list.items.filter((k) => k !== h.key) });
+			await this.refresh();
+		}
+		if (this.look.paint === 'mine') this.tint();
+	}
+	async addReport(r: Omit<Report, 'id'>) {
+		this.reports = [{ ...r, id: crypto.randomUUID() }, ...this.reports];
+		await saveSetting('reports', this.reports);
+	}
+	async removeReport(r: Report) {
+		this.reports = this.reports.filter((v) => v.id !== r.id);
+		await saveSetting('reports', this.reports);
 	}
 
 	async addList(name: string) {
@@ -285,6 +343,7 @@ class AppState {
 	async saveOwn(t: Trail) {
 		await (await db).put('trails', plain(t));
 		await this.refresh();
+		this.drawBeen();
 	}
 	async removeOwn(t: Trail) {
 		const store = await db;
@@ -292,6 +351,7 @@ class AppState {
 		for (const l of this.lists) if (l.items.includes(t.key)) await store.put('lists', { ...plain(l), items: l.items.filter((k) => k !== t.key) });
 		if (this.trail?.key === t.key) this.closeTrail();
 		await this.refresh();
+		this.drawBeen();
 	}
 }
 

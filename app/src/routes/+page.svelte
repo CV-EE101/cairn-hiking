@@ -2,9 +2,11 @@
 	import '../app.css';
 	import { onMount } from 'svelte';
 	import { APP_NAME, SLOPES } from '#lib/config.ts';
+	import { DIFFICULTY } from '#lib/effort.ts';
 	import { prepareMap } from '#lib/protocol.ts';
 	import { recorder } from '#lib/recorder.svelte.ts';
 	import { app, type Tab } from '#lib/state.svelte.ts';
+	import { MINE, type Look } from '#lib/style.ts';
 	import About from '#lib/ui/About.svelte';
 	import Explore from '#lib/ui/Explore.svelte';
 	import MapView from '#lib/ui/MapView.svelte';
@@ -72,7 +74,9 @@
 		['contours', 'Contours'],
 		['hillshade', 'Relief shading'],
 		['slope', 'Steep slopes'],
-		['signed', 'Signed routes worldwide']
+		['signed', 'Signed routes worldwide'],
+		['pois', 'Huts, water, parking and stops'],
+		['been', 'Hikes I recorded']
 	] as const;
 </script>
 
@@ -106,6 +110,18 @@
 		<button onclick={where}>Locate</button>
 		{#if layers}
 			<div class="layers">
+				<label class="paint">Trail colours
+					<select value={app.look.paint} onchange={(e) => app.setLook({ paint: e.currentTarget.value as Look['paint'] })}>
+						<option value="plain">All the same</option>
+						<option value="difficulty">By difficulty</option>
+						<option value="mine">Hiked and saved</option>
+					</select>
+				</label>
+				{#if app.look.paint !== 'plain'}
+					<p class="key">
+						{#each app.look.paint === 'difficulty' ? DIFFICULTY.map((d) => [d.name, d.color]) : [['Hiked', MINE.done], ['Saved', MINE.saved], ['Other', MINE.other]] as [name, color] (name)}<span><i style:background={color}></i>{name}</span>{/each}
+					</p>
+				{/if}
 				{#each switches as [key, label] (key)}
 					<label class="check"><input type="checkbox" checked={app.look[key]} onchange={(e) => app.setLook({ [key]: e.currentTarget.checked })} /> {label}</label>
 				{/each}

@@ -8,7 +8,7 @@
 	const HOLD = 500;
 	const SLACK = 8;
 	const map = app.map!;
-	let at = $state.raw<Pt | null>(null);
+	const at = $derived(app.pin?.at ?? null);
 	// Five decimals is about a metre, and Google Maps reads the same text.
 	const text = $derived(at ? `${at[1].toFixed(5)}, ${at[0].toFixed(5)}` : '');
 	const link = $derived(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(text.replace(' ', ''))}`);
@@ -47,7 +47,7 @@
 				if (Math.hypot(back.x - point[0], back.y - point[1]) > 30) return;
 				spot.lng = spot.wrap().lng;
 				held = true;
-				at = [spot.lng, spot.lat];
+				app.pin = { at: [spot.lng, spot.lat] };
 			}, HOLD);
 		};
 		const move = (e: PointerEvent) => {
@@ -108,8 +108,12 @@
 		untrack(() => move(at));
 		marker.addTo(map);
 		marker.togglePopup();
-		$effect(() => void move(at));
-		popup.on('close', () => (at = null));
+		$effect(() => {
+			move(at);
+			// A held pin slides clear once the finger is lifted. One set by a tap can do so at once.
+			if (app.pin?.name) map.isMoving() ? void map.once('moveend', clear) : setTimeout(clear, 50);
+		});
+		popup.on('close', () => (app.pin = null));
 		return () => {
 			popup = undefined;
 			marker.remove();
@@ -128,6 +132,7 @@
 
 {#if at}
 	<div class="card" {@attach place}>
+		{#if app.pin?.name}<p>{app.pin.name}</p>{/if}
 		<strong>{text}</strong>
 		<div class="row">
 			<button onclick={copy}>Copy</button>
@@ -141,6 +146,14 @@
 	.card {
 		font: 1rem/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif;
 		color: var(--ink);
+	}
+	p {
+		margin: 0 1.6rem 0.2rem 0;
+		max-width: 15rem;
+		font-weight: 600;
+	}
+	p + strong {
+		font-weight: 400;
 	}
 	strong {
 		display: block;

@@ -143,6 +143,41 @@ export function nearest(line: Pt[], p: Pt): { off: number; along: number; index:
 	return best;
 }
 
+/**
+ * How far along a line someone walking it is. Where a trail meets itself, such as the start and end of a loop,
+ * the stretch nearest to where they were last wins.
+ */
+export function progress(line: Pt[], d: number[], p: Pt, last: number): { off: number; along: number; at: Pt } {
+	const k = Math.cos(p[1] * rad);
+	const spots: { off: number; along: number; at: Pt }[] = [];
+	let least = Infinity;
+	for (let i = 1; i < line.length; i++) {
+		const [a, b] = [line[i - 1], line[i]];
+		const [ax, ay] = [(a[0] - p[0]) * k * M, (a[1] - p[1]) * M];
+		const [dx, dy] = [(b[0] - a[0]) * k * M, (b[1] - a[1]) * M];
+		const l2 = dx * dx + dy * dy;
+		const t = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+		const off = Math.hypot(ax + t * dx, ay + t * dy);
+		least = Math.min(least, off);
+		if (off <= least + 25) spots.push({ off, along: d[i - 1] + t * (d[i] - d[i - 1]), at: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t] });
+	}
+	// Of the spots about as close as the closest one, the one that carries on from before.
+	const near = spots.filter((s) => s.off <= least + 25);
+	// On a way out and back both directions fit, so going on counts for more than going back.
+	const jump = (s: { along: number }) => (s.along >= last - 20 ? Math.abs(s.along - last) : (last - s.along) * 3);
+	const from = near.reduce((a, b) => (jump(b) < jump(a) ? b : a));
+	// Along that same stretch, the truly closest point.
+	return near.filter((s) => Math.abs(s.along - from.along) < 120).reduce((a, b) => (b.off < a.off ? b : a));
+}
+export const compass = (deg: number) => ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][Math.round(deg / 45) % 8];
+/** The number for emergencies, where it is certain: 911 in the USA and Canada, 112 in Europe. */
+export function emergencyNumber([lon, lat]: Pt): string | null {
+	if (lon > -170 && lon < -52 && lat > 24.5) return '911';
+	const africa = lat < 37.6 && lon > -1.5 && lon < 11.6;
+	if (lon > -25 && lon < 32 && lat > 36 && lat < 72 && !africa) return '112';
+	return null;
+}
+
 export type BBox = [number, number, number, number];
 export function bounds(line: Pt[]): BBox {
 	const b: BBox = [180, 90, -180, -90];

@@ -12,5 +12,7 @@
 | [Waymarked Trails](https://hiking.waymarkedtrails.org) | Live signed routes | See their site; route data is ODbL |
 | [Valhalla](https://github.com/valhalla/valhalla), hosted by FOSSGIS | Route drawing | MIT; route data is ODbL |
 | [Photon](https://github.com/komoot/photon) | Place search | Apache 2.0; place data is ODbL |
+| [Open-Meteo](https://open-meteo.com/) | Forecast on trail pages | CC BY 4.0, free for non-commercial use |
+| [Wikimedia Commons](https://commons.wikimedia.org) | Photos on trail pages | Per photo, shown under each one |
 
 Code this project builds on: MapLibre GL JS, maplibre-contour, PMTiles, geojson-vt, vt-pbf, togeojson, idb, SvelteKit, Capacitor, pyosmium, Shapely, NumPy and Pillow.

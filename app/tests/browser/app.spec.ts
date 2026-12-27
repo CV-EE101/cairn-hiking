@@ -29,7 +29,8 @@ test('find a hike with filters and save it to a list', async ({ page }) => {
 	const before = await count();
 	await page.getByRole('button', { name: 'Filters' }).click();
 	await page.getByLabel('Passes a hut').check();
-	await page.getByLabel('Hardest grade').selectOption('2');
+	await page.getByLabel('Very hard (T4 and up)').uncheck();
+	await page.getByLabel('Hard (T3)', { exact: true }).uncheck();
 	await expect.poll(count).toBeLessThan(before);
 	const first = page.locator('section .list button').first();
 	const name = await first.locator('strong').innerText();
@@ -146,10 +147,10 @@ test('3D and fly-through move along the trail', async ({ page }) => {
 	await loading.click(); // cancel, then start again
 	await page.getByRole('button', { name: 'Fly through' }).click();
 	await expect(loading).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible({ timeout: 40_000 });
+	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible({ timeout: 40_000 });
 	await expect(page.locator('figcaption')).toContainText('%', { timeout: 15_000 });
 	await page.screenshot({ path: 'test-results/fly.png' });
-	await page.getByRole('button', { name: 'Stop' }).click();
+	await page.getByRole('button', { name: 'Stop', exact: true }).click();
 });
 
 test('the map never stops to wait for a drawing program, not even when the ground rises', async ({ page }) => {
@@ -256,6 +257,7 @@ for (const [name, size] of [['computer', { width: 1280, height: 800 }], ['phone'
 		const panel = (await page.locator('.layers').boundingBox())!;
 		expect(panel.x).toBeGreaterThanOrEqual(0);
 		expect(panel.x + panel.width).toBeLessThanOrEqual(boxes[1]!.x);
+		if (name === 'phone') expect(panel.y + panel.height).toBeLessThanOrEqual((await page.locator('main').boundingBox())!.y);
 	});
 
 test('holding the mouse still drops a pin with coordinates and a Google Maps link', async ({ page, context }) => {
@@ -334,6 +336,76 @@ test.describe('on a phone', () => {
 		await pin.getByRole('button', { name: 'Peaks from here' }).click();
 		await expect(page.locator('.viewer')).toBeVisible();
 	});
+});
+
+test('a trail page shows the way there, what lies along it, and keeps a log', async ({ page, context }) => {
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	await open(page);
+	await page.getByRole('button', { name: 'Filters' }).click();
+	await page.getByLabel('Passes a hut').check();
+	const first = page.locator('section .list button').first();
+	const name = await first.locator('strong').innerText();
+	await first.click();
+	await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Directions to start' })).toHaveAttribute('href', /destination=47\.\d+%2C1[01]\.\d+/);
+	await expect(page.getByRole('heading', { name: 'On the way' })).toBeVisible({ timeout: 20_000 });
+	const rest = page.getByRole('button', { name: /^Show all \d+/ });
+	if (await rest.isVisible()) await rest.click();
+	await expect(page.locator('section .list small').filter({ hasText: /^Hut/ }).first()).toBeVisible();
+	await expect(page.locator('.days > div')).toHaveCount(5, { timeout: 20_000 });
+	await expect(page.getByText('Looking for photos…')).toBeHidden({ timeout: 20_000 });
+	await expect(page.getByRole('heading', { name: 'Trails starting nearby' })).toBeVisible();
+	await page.getByRole('button', { name: 'Share' }).click();
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/#region:tyrol:\d+$/);
+	await page.screenshot({ path: 'test-results/trail-page.png' });
+	// A report and a hike, both still there after a reload
+	await page.getByRole('button', { name: 'Add a report' }).click();
+	await page.getByLabel('Condition').selectOption('Muddy');
+	await page.getByLabel('What you saw').fill('Boots needed');
+	await page.getByRole('button', { name: 'Save report' }).click();
+	await page.getByRole('button', { name: 'Mark as hiked' }).click();
+	await page.getByRole('button', { name: 'Add hike' }).click();
+	await expect(page.getByRole('button', { name: '✓ Hiked' })).toBeVisible();
+	await page.reload();
+	await expect(page.getByText('Boots needed')).toBeVisible({ timeout: 30_000 });
+	await tab(page, 'Saved');
+	await expect(page.getByText(/1 of [\d,]+ trails hiked/)).toBeVisible();
+	await page.screenshot({ path: 'test-results/saved.png' });
+	// Trail colours
+	await page.getByRole('button', { name: 'Layers' }).click();
+	await page.getByLabel('Trail colours').selectOption('difficulty');
+	await expect(page.locator('.key')).toContainText('Very hard');
+	await page.waitForTimeout(2500);
+	await page.screenshot({ path: 'test-results/colours.png' });
+	await page.getByLabel('Trail colours').selectOption('mine');
+	await page.waitForTimeout(1000);
+	expect(errors).toEqual([]);
+});
+
+test('following a trail shows what is left and how to call for help', async ({ page, context }) => {
+	await context.grantPermissions(['geolocation']);
+	await open(page);
+	await page.locator('section .list button').first().click();
+	const link = await page.getByRole('link', { name: 'Directions to start' }).getAttribute('href');
+	const [lat, lon] = decodeURIComponent(link!.split('destination=')[1]).split(',').map(Number);
+	await context.setGeolocation({ latitude: lat, longitude: lon, accuracy: 5 });
+	await expect(page.locator('figure svg polyline')).toBeVisible({ timeout: 15_000 });
+	await page.getByRole('button', { name: 'Follow', exact: true }).click();
+	const value = (what: string) => page.locator('dl > div').filter({ hasText: what }).locator('dd');
+	await expect(value('Time left')).toHaveText(/min|h/, { timeout: 20_000 });
+	await expect(value('From the route')).toHaveText(/^\d m$/);
+	await expect(page.locator('figure svg rect')).toHaveCount(1);
+	await page.getByRole('button', { name: 'Keep me in the middle' }).click();
+	await expect(value('Left to go')).toHaveText(/[1-9]/);
+	const before = await value('Left to go').innerText();
+	await page.getByRole('button', { name: 'Walk it the other way' }).click();
+	await expect(value('Climb left')).not.toHaveText('…');
+	await expect(value('Left to go')).toHaveText(before); // the first trail here is a loop
+	await page.getByText('Emergency', { exact: true }).click();
+	await expect(page.getByRole('link', { name: 'Call 112' })).toHaveAttribute('href', 'tel:112');
+	await page.screenshot({ path: 'test-results/follow.png' });
 });
 
 test('outside the built regions the list says so and leads back', async ({ page }) => {

@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import { GRADES, LOOK_ZOOM } from '../config.ts';
-	import { effort } from '../effort.ts';
-	import { duration, km, metres, overlaps, walkingMinutes } from '../geo.ts';
+	import { DIFFICULTY, difficulty, effort } from '../effort.ts';
+	import { dist, duration, km, metres, overlaps, walkingMinutes } from '../geo.ts';
 	import { any, around, holds, inSight, NOWHERE, reaches } from '../picks.ts';
 	import { findPlaces, type Place } from '../places.ts';
 	import { inView, loadIndex, type Hit } from '../regions.ts';
@@ -19,15 +19,21 @@
 	let maxKm = $state(40);
 	let minKm = $state(0);
 	let maxUp = $state(3000);
-	let maxGrade = $state(6);
+	let maxHours = $state(12);
+	let levels = $state([true, true, true, true]);
+	let graded = $state(false);
+	let fresh = $state(false);
 	let loop = $state(false);
 	let hut = $state(false);
 	let water = $state(false);
-	let sort = $state<'long' | 'short' | 'climb'>('short');
+	let sort = $state<'near' | 'known' | 'long' | 'short' | 'climb'>('near');
 	let places = $state.raw<Place[] | null>(null);
 	let limit = $state(40);
 
-	const active = $derived(minKm > 0 || maxKm < 40 || maxUp < 3000 || maxGrade < 6 || loop || hut || water);
+	const active = $derived(minKm > 0 || maxKm < 40 || maxUp < 3000 || maxHours < 12 || !levels.every(Boolean) || graded || fresh || loop || hut || water);
+	/** Signed international, national and regional routes are the ones most people come for. */
+	const RANK: Record<string, number> = { iwn: 3, nwn: 3, rwn: 2, lwn: 1 };
+	const from = $derived(app.sight ? ([(app.sight.box[0] + app.sight.box[2]) / 2, (app.sight.box[1] + app.sight.box[3]) / 2] as [number, number]) : null);
 	const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 	const query = $derived(fold(text.trim()));
 	const some = $derived(any(app.picks));
@@ -46,19 +52,30 @@
 				h.l >= minKm * 1000 &&
 				(maxKm === 40 || h.l <= maxKm * 1000) &&
 				(maxUp === 3000 || h.up <= maxUp) &&
-				(maxGrade === 6 || (h.g > 0 && h.g <= maxGrade)) &&
+				(maxHours === 12 || walkingMinutes(h.l, h.up, h.dn, app.pace) <= maxHours * 60) &&
+				levels[difficulty(h)] &&
+				(!graded || h.g) &&
+				(!fresh || !app.done.has(`region:${h.region}:${h.id}`)) &&
 				(!loop || h.lp) &&
 				(!hut || h.h) &&
 				(!water || h.w)
 		)
 	);
+	const order = $derived.by(() => {
+		if (sort === 'long') return (a: Hit, b: Hit) => b.l - a.l;
+		if (sort === 'short') return (a: Hit, b: Hit) => a.l - b.l;
+		if (sort === 'climb') return (a: Hit, b: Hit) => b.up - a.up;
+		if (sort === 'known') return (a: Hit, b: Hit) => (RANK[b.nw] ?? 0) - (RANK[a.nw] ?? 0) || b.l - a.l;
+		const c = from;
+		return (a: Hit, b: Hit) => (c ? dist(a.s, c) - dist(b.s, c) : 0);
+	});
 	const shown = $derived(
 		(query
 			? passing.filter((h) => fold(`${h.n} ${h.r}`).includes(query))
 			: far || outside
 				? []
 				: passing.filter((h) => overlaps(h.b, app.sight!.box) && (!some || holds(app.picks, h)))
-		).sort((a, b) => (sort === 'long' ? b.l - a.l : sort === 'climb' ? b.up - a.up : a.l - b.l))
+		).toSorted(order)
 	);
 	const loading = $derived(!app.known || (need !== '' && loaded !== need));
 
@@ -151,31 +168,32 @@
 			<label>At least <output>{minKm} km</output><input type="range" min="0" max="30" bind:value={minKm} /></label>
 			<label>At most <output>{maxKm === 40 ? 'any length' : `${maxKm} km`}</output><input type="range" min="1" max="40" bind:value={maxKm} /></label>
 			<label>Climb up to <output>{maxUp === 3000 ? 'any' : metres(maxUp)}</output><input type="range" min="100" max="3000" step="100" bind:value={maxUp} /></label>
-			<label>
-				Hardest grade
-				<select bind:value={maxGrade}>
-					{#each GRADES as g, i (i)}{#if i}<option value={i}>{i === 6 ? 'Any grade' : g.name}</option>{/if}{/each}
-				</select>
-			</label>
+			<label>Walking time up to <output>{maxHours === 12 ? 'any' : `${maxHours} h`}</output><input type="range" min="1" max="12" bind:value={maxHours} /></label>
+			<div class="checks" role="group" aria-label="Difficulty">
+				{#each DIFFICULTY as d, i (d.name)}<label><input type="checkbox" bind:checked={levels[i]} /> <span class="dot" style:background={d.color}></span>{d.name} ({d.graded})</label>{/each}
+			</div>
+			<p class="note">Trails nobody has graded are sorted by effort, estimated from distance and climb.</p>
 			<div class="checks">
+				<label><input type="checkbox" bind:checked={graded} /> Graded on the map only</label>
+				<label><input type="checkbox" bind:checked={fresh} /> Not hiked yet</label>
 				<label><input type="checkbox" bind:checked={loop} /> Loop</label>
 				<label><input type="checkbox" bind:checked={hut} /> Passes a hut</label>
 				<label><input type="checkbox" bind:checked={water} /> Water on the way</label>
 			</div>
-			{#if active}<button type="button" class="quiet" onclick={() => ((minKm = 0), (maxKm = 40), (maxUp = 3000), (maxGrade = 6), (loop = hut = water = false))}>Clear filters</button>{/if}
+			{#if active}<button type="button" class="quiet" onclick={() => ((minKm = 0), (maxKm = 40), (maxUp = 3000), (maxHours = 12), (levels = [true, true, true, true]), (loop = graded = fresh = hut = water = false))}>Clear filters</button>{/if}
 		</fieldset>
 	{/if}
 	{#if !lost}
 		<div class="head">
 			<h2>{#if outside}No trail list here yet{:else if loading && !shown.length}Loading trails…{:else}{shown.length.toLocaleString('en')} {shown.length === 1 ? 'trail' : 'trails'} {query ? 'by that name' : 'in view'}{/if}</h2>
-			{#if shown.length > 1}<select bind:value={sort} aria-label="Sort trails"><option value="short">Shortest first</option><option value="long">Longest first</option><option value="climb">Most climb first</option></select>{/if}
+			{#if shown.length > 1}<select bind:value={sort} aria-label="Sort trails"><option value="near">Nearest start first</option><option value="known">Major routes first</option><option value="short">Shortest first</option><option value="long">Longest first</option><option value="climb">Most climb first</option></select>{/if}
 		</div>
 		<ul class="list">
 			{#each shown.slice(0, limit) as h (h.region + h.id)}
 				<li>
 					<button onclick={() => app.show(`region:${h.region}:${h.id}`)}>
 						<strong>{h.n}</strong>
-						<small><span class="dot" style:background={GRADES[h.g].color}></span>{h.g ? GRADES[h.g].short : `${effort(h.l, h.up)} (est.)`} · {km(h.l)} · ↑ {metres(h.up)} · {duration(walkingMinutes(h.l, h.up, h.dn, app.pace))}{h.lp ? ' · loop' : ''}</small>
+						<small><span class="dot" style:background={DIFFICULTY[difficulty(h)].color}></span>{h.g ? GRADES[h.g].short : `${effort(h.l, h.up)} (est.)`} · {km(h.l)} · ↑ {metres(h.up)} · {duration(walkingMinutes(h.l, h.up, h.dn, app.pace))}{h.lp ? ' · loop' : ''}{app.done.has(`region:${h.region}:${h.id}`) ? ' · ✓ hiked' : ''}</small>
 					</button>
 				</li>
 			{/each}
@@ -218,6 +236,9 @@
 	}
 	fieldset > label :is(input, select) {
 		grid-column: 1 / -1;
+	}
+	fieldset .note {
+		margin: 0;
 	}
 	.checks {
 		display: flex;

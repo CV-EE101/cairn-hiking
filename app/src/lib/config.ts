@@ -11,6 +11,8 @@ export const services = {
 	router: 'https://valhalla1.openstreetmap.de/route',
 	search: 'https://photon.komoot.io/api/',
 	closures: 'https://api3.geo.admin.ch/rest/services/api/MapServer/identify',
+	weather: 'https://api.open-meteo.com/v1/forecast',
+	photos: 'https://commons.wikimedia.org/w/api.php',
 	data: (import.meta.env.VITE_DATA_URL as string | undefined) ?? '/data' // the iPhone app sets a full address
 };
 

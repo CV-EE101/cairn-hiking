@@ -24,6 +24,8 @@
 	<li>Live signed routes: <a href="https://hiking.waymarkedtrails.org">Waymarked Trails</a></li>
 	<li>Route drawing: <a href="https://github.com/valhalla/valhalla">Valhalla</a>, hosted by FOSSGIS</li>
 	<li>Place search: <a href="https://photon.komoot.io">Photon</a> by Komoot</li>
+	<li>Forecast: <a href="https://open-meteo.com/">Open-Meteo</a>, CC BY 4.0</li>
+	<li>Photos: <a href="https://commons.wikimedia.org">Wikimedia Commons</a>, with the photographer and license under each one</li>
 	<li>Map engine: <a href="https://maplibre.org">MapLibre</a>, with <a href="https://github.com/onthegomap/maplibre-contour">maplibre-contour</a></li>
 </ul>
 {#each app.regions as r (r.id)}<p class="note">{r.name}: {r.routes.toLocaleString('en')} trails, map data from {r.extract}.</p>{/each}

@@ -2,11 +2,13 @@
 	import * as maplibregl from 'maplibre-gl';
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import { onMount } from 'svelte';
+	import { KINDS, type Kind } from '../along.ts';
 	import { GROUND_ZOOM } from '../config.ts';
 	import { setting } from '../db.ts';
 	import type { Pt } from '../geo.ts';
 	import { holdUntilReady, prepare } from '../programs.ts';
 	import { setupProtocols, signedTiles } from '../protocol.ts';
+	import { recorder } from '../recorder.svelte.ts';
 	import { app, TILT, type Choice } from '../state.svelte.ts';
 	import { buildStyle, GROUND } from '../style.ts';
 
@@ -53,6 +55,7 @@
 				if ('planning' in e || performance.now() - checked < 250) return;
 				checked = performance.now();
 				app.arrange();
+				app.drawBeen();
 			});
 			let stopped: ReturnType<typeof setTimeout>;
 			map.on('moveend', (e) => {
@@ -66,6 +69,16 @@
 			map.on('click', (e) => {
 				const p: Pt = [e.lngLat.lng, e.lngLat.lat];
 				const d = 7;
+				// A hut or a spring under the tap comes before the trail that leads to it.
+				if (!app.onTap) {
+					const marks = app.regions.map((r) => `pois-${r.id}`).filter((id) => map!.getLayer(id));
+					const poi = map!.queryRenderedFeatures([[e.point.x - 5, e.point.y - 5], [e.point.x + 5, e.point.y + 5]], { layers: marks })[0];
+					if (poi?.geometry.type === 'Point') {
+						const kind = KINDS[poi.properties.k as Kind];
+						const at = poi.geometry.coordinates as [number, number];
+						return void (app.pin = { at, name: poi.properties.name ? `${poi.properties.name} (${kind.toLowerCase()})` : kind });
+					}
+				}
 				const found = new Map<string, Choice>();
 				const area: [maplibregl.PointLike, maplibregl.PointLike] = [
 					[e.point.x - d, e.point.y - d],
@@ -94,6 +107,14 @@
 		return () => map?.remove();
 	});
 
+	// Following a hiker ends as soon as they move the map themselves.
+	$effect(() => {
+		const m = app.map;
+		if (!m) return;
+		const release = () => (recorder.centred = false);
+		m.on('dragstart', release);
+		return () => void m.off('dragstart', release);
+	});
 	$effect(() => {
 		const h = app.here;
 		if (!h || !app.map) return;

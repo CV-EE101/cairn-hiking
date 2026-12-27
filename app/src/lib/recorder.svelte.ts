@@ -1,7 +1,9 @@
+import { stopsAlong, type Stop } from './along.ts';
 import { db, saveSetting, setting, type Trail } from './db.ts';
-import { dist, nearest, type Pt } from './geo.ts';
+import { bearing, climb, compass, dist, progress, type Pt } from './geo.ts';
+import { covered } from './log.ts';
 import { app } from './state.svelte.ts';
-import { measure } from './terrain.ts';
+import { measure, profile, type Profile } from './terrain.ts';
 
 const OFF_ROUTE = 50; // metres
 const OFF_ROUTE_FOR = 30_000; // milliseconds
@@ -23,6 +25,19 @@ export class OffRoute {
 	}
 }
 
+/** A route without heights. */
+function flat(parts: Pt[][]): Profile {
+	const out: Profile = { d: [], h: [], pts: [], total: 0 };
+	for (const part of parts)
+		part.forEach((p, i) => {
+			if (i) out.total += dist(part[i - 1], p);
+			out.d.push(out.total);
+			out.h.push(0);
+			out.pts.push(p);
+		});
+	return out;
+}
+
 class Recorder {
 	active = $state(false);
 	paused = $state(false);
@@ -32,6 +47,20 @@ class Recorder {
 	follow = $state.raw<Trail | null>(null);
 	off = $state(0);
 	left = $state(0);
+	/** Which way back to the route, in words. */
+	back = $state('');
+	/** Heights along the route that is followed, and how far along it the hiker is. */
+	path = $state.raw<Profile | null>(null);
+	along = $state(0);
+	/** Climb and descent still to come. */
+	ahead = $derived.by(() => {
+		if (!this.path) return null;
+		const i = this.path.d.findIndex((d) => d >= this.along);
+		return climb(this.path.h.slice(Math.max(0, i)));
+	});
+	stops = $state.raw<Stop[]>([]);
+	/** The map keeps the hiker in the middle. */
+	centred = $state(false);
 	alarm = $state(false);
 	problem = $state('');
 	private watch: number | undefined;
@@ -63,12 +92,15 @@ class Recorder {
 	private async fix(at: Pt, acc: number, time: number) {
 		this.problem = '';
 		app.here = { at, acc };
+		if (this.centred) app.map?.easeTo({ center: [at[0], at[1]], duration: 600 });
 		if (!this.active || this.paused) return;
-		if (this.follow) {
-			const line = this.follow.parts.flat();
-			const n = nearest(line, at);
+		if (this.path) {
+			const n = progress(this.path.pts, this.path.d, at, this.along);
 			this.off = n.off;
-			this.left = Math.max(0, this.follow.stats.length - n.along);
+			this.back = compass(bearing(at, n.at));
+			// Someone who has wandered off has not got any further along the route.
+			if (n.off <= OFF_ROUTE * 2) this.along = n.along;
+			this.left = Math.max(0, this.path.total - this.along);
 			if (this.guard.check(n.off, acc, Date.now())) this.warn();
 			if (n.off <= OFF_ROUTE) this.alarm = false;
 		}
@@ -113,7 +145,9 @@ class Recorder {
 		this.line = [];
 		this.length = 0;
 		this.started = Date.now();
-		this.follow = follow;
+		this.along = 0;
+		this.off = 0;
+		this.setRoute(follow);
 		this.guard = new OffRoute();
 		this.alarm = false;
 		this.active = true;
@@ -122,6 +156,34 @@ class Recorder {
 		document.addEventListener('visibilitychange', this.onVisible);
 		void this.awake();
 		this.locate();
+	}
+	/** Takes a route to follow, with its heights and what lies on the way. */
+	private setRoute(t: Trail | null) {
+		this.follow = t;
+		this.path = null;
+		this.stops = [];
+		this.left = t?.stats.length ?? 0;
+		if (!t) return;
+		// Heights may be missing without signal. The line alone is enough to follow.
+		profile(t.parts)
+			.catch(() => flat(t.parts))
+			.then((p) => this.follow === t && p.pts.length > 1 && (this.path = p));
+		stopsAlong(t).then(
+			(s) => this.follow === t && (this.stops = s ?? []),
+			() => {}
+		);
+	}
+	/** Follow the same route from its other end. */
+	async turnRound() {
+		const t = this.follow;
+		if (!t) return;
+		const length = this.path?.total ?? t.stats.length;
+		// Someone at the start of a loop is at its start in the other direction too.
+		const ends = t.parts.flat();
+		const loop = dist(ends[0], ends.at(-1)!) < 100;
+		this.along = loop && this.along < 100 ? 0 : Math.max(0, length - this.along);
+		this.setRoute({ ...t, parts: [...t.parts].reverse().map((p) => [...p].reverse()), stats: { ...t.stats, up: t.stats.down, down: t.stats.up } });
+		await saveSetting('recording', { started: this.started, follow: this.follow });
 	}
 	private onVisible = () => void this.awake();
 
@@ -133,7 +195,7 @@ class Recorder {
 		this.line = points.map((p) => p.at);
 		this.length = this.line.reduce((s, p, i) => s + (i ? dist(this.line[i - 1], p) : 0), 0);
 		this.started = r.started;
-		this.follow = r.follow;
+		this.setRoute(r.follow);
 		this.active = true;
 		this.paused = true;
 		document.addEventListener('visibilitychange', this.onVisible);
@@ -164,13 +226,15 @@ class Recorder {
 				grade: 0,
 				loop: dist(flat[0], flat.at(-1)!) < 100,
 				created: this.started,
-				seconds
+				seconds,
+				...(this.follow && covered(flat, this.follow.parts) >= 0.8 && { followed: this.follow.key })
 			};
 			await app.saveOwn(t);
 		}
 		this.active = false;
 		this.alarm = false;
-		this.follow = null;
+		this.centred = false;
+		this.setRoute(null);
 		this.line = [];
 		app.draw('track', []);
 		document.removeEventListener('visibilitychange', this.onVisible);

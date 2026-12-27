@@ -22,6 +22,8 @@ export type Trail = {
 	missing?: number;
 	created?: number;
 	seconds?: number;
+	/** The trail that was followed while recording this one. */
+	followed?: string;
 	waypoints?: { name: string; at: Pt }[];
 };
 export type List = { id: string; name: string; items: string[]; created: number; builtin?: boolean };

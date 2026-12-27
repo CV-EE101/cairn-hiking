@@ -1,17 +1,23 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { stopsAlong, trailsNear, type Stop } from '../along.ts';
 	import { GRADES } from '../config.ts';
 	import { areaNotices, swissClosures, type Notice } from '../closures.ts';
 	import type { Trail } from '../db.ts';
-	import { effort } from '../effort.ts';
+	import { DIFFICULTY, difficulty, effort } from '../effort.ts';
 	import { duration, km, metres, walkingMinutes, type Pt } from '../geo.ts';
 	import { plan, play, prepare } from '../flight.ts';
 	import { saveFile, toGpx } from '../gpx.ts';
+	import { day, localDate } from '../log.ts';
 	import { recorder } from '../recorder.svelte.ts';
 	import { reel } from '../source.ts';
 	import { app } from '../state.svelte.ts';
 	import { heights, profile, type Profile as P } from '../terrain.ts';
+	import Notes from './Notes.svelte';
+	import Photos from './Photos.svelte';
 	import Profile from './Profile.svelte';
+	import Stops from './Stops.svelte';
+	import Weather from './Weather.svelte';
 
 	let { t }: { t: Trail } = $props();
 	let p = $state.raw<P | null>(null);
@@ -27,6 +33,14 @@
 	const grade = $derived(GRADES[t.grade]);
 	let closed = $state.raw<Notice[]>([]);
 	let unsure = $state(false);
+	let stops = $state.raw<Stop[] | null>(null);
+	let near = $state.raw<Awaited<ReturnType<typeof trailsNear>>>([]);
+	let logging = $state(false);
+	let when = $state(localDate());
+	const start = $derived(t.parts[0][0]);
+	const top = $derived(p?.pts.length ? p.pts[p.h.reduce((best, h, i) => (h > p!.h[best] ? i : best), 0)] : null);
+	const directions = (q: Pt) => `https://www.google.com/maps/dir/?api=1&destination=${q[1].toFixed(5)}%2C${q[0].toFixed(5)}`;
+	const walks = $derived(app.hikes.filter((h) => h.key === t.key || app.own.some((o) => o.key === h.key && o.followed === t.key)));
 	const kept = $derived(app.lists.some((l) => l.items.includes(t.key)));
 
 	$effect(() => {
@@ -51,6 +65,29 @@
 		return () => stop.abort();
 	});
 
+	$effect(() => {
+		const trail = t;
+		stops = null;
+		near = [];
+		stopsAlong(trail).then((v) => trail === t && (stops = v), () => {});
+		if (trail.kind === 'route') trailsNear(trail).then((v) => trail === t && (near = v), () => {});
+	});
+
+	async function share() {
+		const url = `${location.origin}/#${t.key}`;
+		try {
+			if (navigator.share && matchMedia('(pointer: coarse)').matches) return void (await navigator.share({ title: t.name, url }));
+			await navigator.clipboard.writeText(url);
+			app.say('Link copied.');
+		} catch (e) {
+			if ((e as Error).name !== 'AbortError') app.say(`Copy this link: ${url}`);
+		}
+	}
+	async function log() {
+		await app.logHike(t, when);
+		logging = false;
+		app.say('Added to your hikes.');
+	}
 	async function fly() {
 		if (flight) return flight.abort();
 		if (!p || !app.map) return;
@@ -116,7 +153,7 @@
 	{/if}
 	<p class="sub">
 		{#if t.ref && t.ref !== t.name}<span class="tag">{t.ref}</span>{/if}
-		<span class="grade" style:--c={grade.color}>{t.kind === 'route' ? (t.grade ? grade.name : `${effort(t.stats.length, t.stats.up)} (estimated)`) : { drawn: 'Your route', imported: 'Imported', recorded: 'Recorded' }[t.kind]}</span>
+		<span class="grade" style:--c={t.kind === 'route' ? DIFFICULTY[difficulty({ g: t.grade, l: t.stats.length, up: t.stats.up })].color : 'var(--quiet)'}>{t.kind === 'route' ? (t.grade ? grade.name : `${effort(t.stats.length, t.stats.up)} (estimated)`) : { drawn: 'Your route', imported: 'Imported', recorded: 'Recorded' }[t.kind]}</span>
 		{#if t.loop}<span>Loop</span>{/if}
 	</p>
 	{#each closed as c (c.title)}
@@ -139,13 +176,24 @@
 		<button class="main" onclick={() => (picking = !picking)} aria-expanded={picking}>{kept ? '♥ Saved' : '♡ Save'}</button>
 		<button onclick={follow}>Follow</button>
 		<button onclick={fly} disabled={!p}>{loaded !== null ? `Loading ${Math.round(loaded * 100)}% · Cancel` : flight ? 'Stop' : 'Fly through'}</button>
+		<a class="button" href={directions(start)} target="_blank" rel="noopener noreferrer">Directions to start</a>
+		<button onclick={() => (logging = !logging)} aria-expanded={logging}>{walks.length || app.done.has(t.key) ? '✓ Hiked' : 'Mark as hiked'}</button>
 		<button onclick={exportGpx}>Export GPX</button>
+		{#if t.kind === 'route'}<button onclick={share}>Share</button>{/if}
 		<button onclick={() => app.fit(t.parts.flat())}>Show all</button>
 		{#if t.kind !== 'route'}
 			<button onclick={() => ((name = t.name), (renaming = true))}>Rename</button>
 			<button class="danger" onclick={remove}>Delete</button>
 		{/if}
 	</div>
+	{#if logging}
+		<div class="lists">
+			{#each walks as h (h.id)}<p class="walk">{day(h.date)}{#if h.id === h.key}, recorded{:else}<button class="quiet" onclick={() => app.removeHike(h)} aria-label="Remove the hike on {day(h.date)}">Remove</button>{/if}</p>{/each}
+			<form class="row" onsubmit={(e) => (e.preventDefault(), void log())}>
+				<input type="date" bind:value={when} max={localDate()} required aria-label="Date of the hike" /><button class="main">Add hike</button>
+			</form>
+		</div>
+	{/if}
 	{#if picking}
 		<div class="lists">
 			{#each app.lists as l (l.id)}
@@ -164,7 +212,26 @@
 		</div>
 	{/if}
 
+	{#if stops?.length}
+		<h3>On the way</h3>
+		<Stops {stops} />
+	{/if}
+	{#if app.online}
+		{#if top}<Weather at={top} height={t.stats.hi || top[2] || 0} />{/if}
+		<Photos {t} />
+	{/if}
+	<Notes {t} />
+	{#if near.length}
+		<h3>Trails starting nearby</h3>
+		<ul class="list">
+			{#each near as { hit: h, away } (h.region + h.id)}
+				<li><button onclick={() => app.show(`region:${h.region}:${h.id}`)}><strong>{h.n}</strong><small>{km(h.l)} · ↑ {metres(h.up)} · starts {km(away)} away</small></button></li>
+			{/each}
+		</ul>
+	{/if}
+
 	{#if t.kind === 'route'}
+		<h3>About this trail</h3>
 		<p class="note">
 			{#if !t.grade}
 				Nobody has graded this trail{t.by ? '' : ' in OpenStreetMap'} yet. “{effort(t.stats.length, t.stats.up)}” is estimated from distance and climb only. It cannot see steep drops, scrambling or snow.
@@ -209,6 +276,13 @@
 	}
 	.closed p {
 		margin: 0.2rem 0 0.3rem;
+	}
+	.walk {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		margin: 0;
+		font-size: 0.9rem;
 	}
 	.lists {
 		display: grid;

@@ -3,7 +3,7 @@
 	import { app } from '../state.svelte.ts';
 	import type { Profile } from '../terrain.ts';
 
-	let { p, at = $bindable(null) }: { p: Profile; at?: number | null } = $props();
+	let { p, at = $bindable(null), here = null }: { p: Profile; at?: number | null; here?: number | null } = $props();
 	const W = 360;
 	const H = 120;
 	const range = $derived.by(() => {
@@ -59,6 +59,7 @@
 	>
 		<polygon points="0,{H} {line} {W},{H}" fill="var(--moss-soft)" />
 		<polyline points={line} fill="none" stroke="var(--moss)" stroke-width="2" vector-effect="non-scaling-stroke" />
+		{#if here !== null}<rect x="0" y="0" width={x(here)} height={H} fill="#0369a1" opacity="0.14" /><line x1={x(here)} x2={x(here)} y1="0" y2={H} stroke="#0369a1" stroke-width="2" vector-effect="non-scaling-stroke" />{/if}
 		{#if at !== null}
 			<line x1={x(p.d[at])} x2={x(p.d[at])} y1="0" y2={H} stroke="#d6006c" vector-effect="non-scaling-stroke" />
 		{/if}

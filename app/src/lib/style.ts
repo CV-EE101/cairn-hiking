@@ -1,6 +1,7 @@
 import type { ExpressionSpecification, LayerSpecification, StyleSpecification, VectorSourceSpecification } from 'maplibre-gl';
 import { BASE_MAX, GRADES, LOOK_ZOOM, RELIEF_ZOOM, TERRAIN_MAX, TRAILS_MAX, TRAILS_MIN } from './config.ts';
-import type { Region } from './regions.ts';
+import { DIFFICULTY, difficulty } from './effort.ts';
+import type { Hit, Region } from './regions.ts';
 import { baseStyle } from './source.ts';
 
 export type Look = {
@@ -10,6 +11,12 @@ export type Look = {
 	slope: boolean;
 	signed: boolean;
 	three: boolean;
+	/** Huts, shelters, water, parking and stops. */
+	pois: boolean;
+	/** Every hike recorded on this device. */
+	been: boolean;
+	/** What the colour of a trail stands for. */
+	paint: 'plain' | 'difficulty' | 'mine';
 };
 export const DEFAULT_LOOK: Look = {
 	satellite: false,
@@ -17,8 +24,29 @@ export const DEFAULT_LOOK: Look = {
 	hillshade: true,
 	slope: false,
 	signed: true,
-	three: false
+	three: false,
+	pois: true,
+	been: false,
+	paint: 'plain'
 };
+const PLAIN_TRAIL = '#e8590c';
+/** Colours for trails someone has hiked, has saved, or neither. */
+export const MINE = { done: '#2b8a3e', saved: '#e0a100', other: '#94a3b8' };
+
+/** The colour of a region's trails. The tiles hold no lengths, so effort comes from the list, by trail id. */
+export function trailColor(paint: Look['paint'], hits: Hit[], done: Set<string>, saved: Set<string>): ExpressionSpecification | string {
+	if (paint === 'plain') return PLAIN_TRAIL;
+	const groups: [string, number[]][] =
+		paint === 'difficulty'
+			? DIFFICULTY.map((d, i) => [d.color, hits.filter((h) => difficulty(h) === i).map((h) => h.id)])
+			: [
+					[MINE.done, hits.filter((h) => done.has(`region:${h.region}:${h.id}`)).map((h) => h.id)],
+					[MINE.saved, hits.filter((h) => !done.has(`region:${h.region}:${h.id}`) && saved.has(`region:${h.region}:${h.id}`)).map((h) => h.id)]
+				];
+	const arms = groups.filter(([, ids]) => ids.length).flatMap(([color, ids]) => [ids, color]);
+	const rest = paint === 'mine' ? MINE.other : PLAIN_TRAIL;
+	return arms.length ? (['match', ['get', 'id'], ...arms, rest] as unknown as ExpressionSpecification) : rest;
+}
 
 const gradeColor = [
 	'match',
@@ -41,6 +69,7 @@ export const TRAIL_LAYERS: Record<string, ExpressionSpecification | null> = {
 /** Lines and points drawn by the app itself. An empty source still costs time on every frame, so these stay hidden until used. */
 export const DRAWN = {
 	picked: ['picked'],
+	been: ['been'],
 	selected: ['selected-casing', 'selected', 'waypoints'],
 	draft: ['draft-casing', 'draft', 'draft-points'],
 	track: ['track-casing', 'track'],
@@ -109,7 +138,7 @@ export function trailStyle(r: Region) {
 			minzoom: LOOK_ZOOM,
 			layout: { 'line-join': 'round', 'line-cap': 'round' },
 			paint: {
-				'line-color': '#e8590c',
+				'line-color': PLAIN_TRAIL,
 				'line-opacity': ['interpolate', ['linear'], ['zoom'], 7, 0.8, 11, 0.6, 14, 0.35],
 				'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 7, 1.4, 11, 3, 14, 9]
 			}
@@ -285,6 +314,13 @@ export async function buildStyle(): Promise<StyleSpecification> {
 				source: 'picked',
 				layout: vis(false),
 				paint: { 'line-color': '#1f3d2f', 'line-width': 2, 'line-opacity': 0.7, 'line-dasharray': [3, 2] }
+			},
+			{
+				id: 'been',
+				type: 'line',
+				source: 'been',
+				layout: { 'line-join': 'round', 'line-cap': 'round', ...vis(false) },
+				paint: { 'line-color': '#0369a1', 'line-width': 3, 'line-opacity': 0.55 }
 			},
 			...line('selected', 'selected', '#d6006c', 4.5),
 			...line('draft', 'draft', '#6d28d9', 4.5),

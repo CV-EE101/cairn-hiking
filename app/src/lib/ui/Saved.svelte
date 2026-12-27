@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { db, type Trail } from '../db.ts';
-	import { km, metres } from '../geo.ts';
+	import { duration, km, metres } from '../geo.ts';
+	import { day, localDate, totals } from '../log.ts';
 	import { app } from '../state.svelte.ts';
 
 	let names = $state.raw(new Map<string, Trail>());
@@ -9,6 +10,12 @@
 		app.lists;
 		void db.then((d) => d.getAll('trails')).then((all) => (names = new Map(all.map((t) => [t.key, t]))));
 	});
+	const year = localDate().slice(0, 4);
+	const ever = $derived(totals(app.hikes));
+	const lately = $derived(totals(app.hikes.filter((h) => h.date.startsWith(year))));
+	let more = $state(false);
+	/** Trails done in each region, out of all it has. */
+	const regions = $derived(app.regions.map((r) => ({ r, n: [...app.done].filter((k) => k.startsWith(`region:${r.id}:`)).length })).filter((v) => v.n));
 	const kinds = { drawn: 'drawn', imported: 'imported', recorded: 'recorded', route: 'trail' };
 </script>
 
@@ -16,6 +23,23 @@
 	<li><button onclick={() => app.show(key)}><strong>{t?.name ?? 'Trail'}</strong>{#if t}<small>{km(t.stats.length)} · ↑ {metres(t.stats.up)}{t.kind === 'route' ? '' : ` · ${kinds[t.kind]}`}</small>{/if}</button></li>
 {/snippet}
 
+<h2>Your hikes</h2>
+{#if ever.count}
+	<dl>
+		<div><dt>Hikes</dt><dd>{ever.count}</dd></div>
+		<div><dt>Distance</dt><dd>{km(ever.length)}</dd></div>
+		<div><dt>Climb</dt><dd>{metres(ever.up)}</dd></div>
+		<div><dt>In {year}</dt><dd>{lately.count} · {km(lately.length)}</dd></div>
+	</dl>
+	{#each regions as { r, n } (r.id)}<p class="note">{r.name}: {n} of {r.routes.toLocaleString('en')} trails hiked</p>{/each}
+	<ul class="list">
+		{#each more ? app.hikes : app.hikes.slice(0, 5) as h (h.id)}
+			<li><button onclick={() => app.show(h.key)}><strong>{h.name}</strong><small>{day(h.date)} · {km(h.length)} · ↑ {metres(h.up)}{h.seconds ? ` · ${duration(h.seconds / 60)}` : ''}</small></button></li>
+		{/each}
+	</ul>
+	{#if app.hikes.length > 5}<button class="quiet" onclick={() => (more = !more)}>{more ? 'Show fewer' : `Show all ${app.hikes.length}`}</button>{/if}
+{:else}<p class="note">Open a trail and press “Mark as hiked”, or record a hike. Your totals add up here.</p>{/if}
+<hr />
 <h2>Lists</h2>
 {#each app.lists as l (l.id)}
 	<details open={l.items.length > 0}>
